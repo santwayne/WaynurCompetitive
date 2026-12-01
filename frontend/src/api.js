@@ -31,6 +31,7 @@ export async function api(path, { method = 'GET', body } = {}) {
   try {
     res = await fetch(`/api${path}`, {
       method,
+      cache: 'no-store', // never show a list from before the last save
       headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(s?.token ? { Authorization: `Bearer ${s.token}` } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
@@ -49,8 +50,28 @@ export async function api(path, { method = 'GET', body } = {}) {
     if (s) write(key, { ...s, mustChange: true });
     if (window.location.pathname !== '/change-password') window.location.assign('/change-password');
   }
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { status: res.status, data });
   return data;
+}
+
+// Marks as people write them: 1/3 and 2/3 as fractions (they are stored as
+// 0.33333333), everything else with at most 2 decimals.
+export function fmtMarks(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '–';
+  for (const [num, den] of [[1, 3], [2, 3], [1, 6], [5, 6]]) {
+    for (let whole = 0; whole <= 5; whole += 1) {
+      if (Math.abs(n - (whole + num / den)) < 0.0005) return whole ? `${whole} ${num}/${den}` : `${num}/${den}`;
+    }
+  }
+  return String(Math.round(n * 100) / 100);
+}
+const round2 = (n) => Math.round(Number(n) * 100) / 100;
+/** "0.67 / 6 (11%)" from a score and the most marks the test could give. */
+export function fmtScore(score, max) {
+  const s = round2(score);
+  if (!(Number(max) > 0)) return `${s}`;
+  return `${s} / ${round2(max)} (${Math.round((1000 * Number(score)) / Number(max)) / 10}%)`;
 }
 
 export const KIND_LABEL = { exit_ticket: 'Exit ticket', scheduled: 'Scheduled test', retest: 'Re-test' };

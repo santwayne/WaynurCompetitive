@@ -1,6 +1,7 @@
 import pool from '../config/db.js';
 import { signMagic } from '../middleware/auth.js';
 import { sendLogged } from './whatsapp.js';
+import { isVagueTitle } from './util.js';
 
 // WhatsApp-first, like Waynur: students, parents and teachers get what
 // they need on WhatsApp, and every link opens the app already logged in.
@@ -24,6 +25,23 @@ function tally(results) {
   return out;
 }
 
+const KIND_NAME = { exit_ticket: 'Exit ticket', scheduled: 'Test', retest: 'Re-test' };
+const shortDay = (d) => new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
+
+/**
+ * The test's name for WhatsApp. Older tests named "today" / "test" get a
+ * name from their topics and date instead, e.g. "Percentages, Time & Work test, 1 Dec".
+ */
+export async function testName(test) {
+  if (!isVagueTitle(test.title)) return test.title;
+  const { rows } = await pool.query(
+    `SELECT t.name FROM test_questions tq JOIN questions q ON q.id = tq.question_id JOIN topics t ON t.id = q.topic_id
+      WHERE tq.test_id = $1 GROUP BY t.name ORDER BY min(tq.position) LIMIT 3`, [test.id]);
+  const topics = rows.map((r) => r.name).join(', ');
+  const kind = KIND_NAME[test.kind] || 'Test';
+  return `${topics ? `${topics} ${kind.toLowerCase()}` : kind}, ${shortDay(test.created_at || Date.now())}`;
+}
+
 async function centreName(centreId) {
   return (await pool.query('SELECT name FROM centres WHERE id = $1', [centreId])).rows[0]?.name || 'your centre';
 }
@@ -32,6 +50,7 @@ async function centreName(centreId) {
 export async function notifyTestOpen(test) {
   if (test.mode !== 'online') return tally([]);
   const name = await centreName(test.centre_id);
+  const title = await testName(test);
   const { rows } = await pool.query(
     `SELECT s.id, s.name, s.phone FROM batch_students bs JOIN students s ON s.id = bs.student_id
       WHERE bs.batch_id = $1 AND s.active AND ($2::text IS NULL OR bs.section = $2) ORDER BY s.id`, [test.batch_id, test.section ?? null]);
@@ -39,7 +58,7 @@ export async function notifyTestOpen(test) {
   for (const s of rows) {
     results.push(await sendLogged({
       centreId: test.centre_id, phone: s.phone, kind: 'test_open', refType: 'test', refId: test.id,
-      template: 'test_open', params: [s.name, test.title, name, studentLink(s, test.centre_id, `/test/${test.id}`)],
+      template: 'test_open', params: [s.name, title, name, studentLink(s, test.centre_id, `/test/${test.id}`)],
     }));
   }
   return tally(results);
@@ -66,6 +85,7 @@ export async function notifyPractice(test) {
 /** Each submitted attempt → the student's parent (if a parent number is saved). */
 export async function notifyParents(test, studentIds = null) {
   const name = await centreName(test.centre_id);
+  const title = await testName(test);
   const { rows: atts } = await pool.query(
     `SELECT a.id, a.score, s.id AS student_id, s.name, s.parent_phone
        FROM attempts a JOIN students s ON s.id = a.student_id
@@ -84,7 +104,7 @@ export async function notifyParents(test, studentIds = null) {
     results.push(await sendLogged({
       centreId: test.centre_id, phone: a.parent_phone, kind: 'result_parent', refType: 'attempt', refId: a.id,
       template: 'result_parent',
-      params: [name, a.name, `${Number(a.score)} / ${max}`, test.title, weak.length ? weak.join(', ') : 'none, well done'],
+      params: [name, a.name, `${Number(a.score)} / ${max}`, title, weak.length ? weak.join(', ') : 'none, well done'],
     }));
   }
   return tally(results);
@@ -129,7 +149,7 @@ export async function notifyTeacher(test) {
   const reteach = re.length ? re.map((r) => `${r.name} (${Math.round(Number(r.accuracy))}%)`).join(', ') : 'nothing, the batch did well';
   return tally([await sendLogged({
     centreId: test.centre_id, phone: teacher.phone, kind: 'teacher_report', refType: 'test', refId: test.id,
-    template: 'teacher_report', params: [name, test.title, `${sub.done} of ${sub.total}`, reteach, test.id],
+    template: 'teacher_report', params: [name, await testName(test), `${sub.done} of ${sub.total}`, reteach, test.id],
   })]);
 }
 

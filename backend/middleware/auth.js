@@ -6,7 +6,29 @@ import pool from '../config/db.js';
 // Token payload: { kind: 'staff', user_id, centre_id, role }
 //             or { kind: 'student', student_id, centre_id }
 
-const TOKEN_TTL = process.env.TOKEN_TTL || '12h';
+// A TTL in .env written without a unit ("72") would be read by jsonwebtoken
+// as 72 MILLISECONDS, so every link would be expired the moment it is made.
+// Plain numbers are read as hours; anything shorter than 5 minutes falls back
+// to the default.
+export function readTtl(v, fallback) {
+  const s = String(v ?? '').trim();
+  if (!s) return fallback;
+  if (/^\d+$/.test(s)) return `${s}h`;
+  const m = s.match(/^(\d+(?:\.\d+)?)\s*(s|sec|secs|seconds?|m|min|mins|minutes?|h|hrs?|hours?|d|days?)$/i);
+  if (!m) {
+    console.warn(`[auth] Could not read the time "${s}"; using ${fallback}`);
+    return fallback;
+  }
+  const unit = m[2][0].toLowerCase();
+  const secs = Number(m[1]) * { s: 1, m: 60, h: 3600, d: 86400 }[unit];
+  if (secs < 300) {
+    console.warn(`[auth] "${s}" is too short for a login; using ${fallback}`);
+    return fallback;
+  }
+  return `${Math.round(secs)}s`;
+}
+
+const TOKEN_TTL = readTtl(process.env.TOKEN_TTL, '12h');
 
 function secret() {
   const s = process.env.JWT_SECRET;
@@ -21,13 +43,39 @@ export function signToken(payload) {
 // WhatsApp links open the app already logged in as that student, straight
 // at a test or practice set. They only work for 72 hours and only for that
 // one student; a forwarded link gives no more than the student had.
-const MAGIC_TTL = process.env.MAGIC_LINK_TTL || '72h';
+// The link is NOT used up when opened: WhatsApp and iPhones fetch links in
+// the background for previews, and that must never spend the student's link.
+// (A preview only loads the page; the login itself is a POST made by the
+// page's script, which a preview does not run.)
+const MAGIC_TTL = readTtl(process.env.MAGIC_LINK_TTL, '72h');
 export function signMagic({ student_id, centre_id, path }) {
   return jwt.sign({ kind: 'magic', student_id, centre_id, path }, secret(), { expiresIn: MAGIC_TTL });
 }
+
+export class MagicLinkError extends Error {
+  constructor(reason, message, extra = {}) {
+    super(message);
+    this.reason = reason;
+    Object.assign(this, extra);
+  }
+}
+
+/** Checks a WhatsApp link. Throws MagicLinkError with .reason = expired | bad_signature | malformed | not_a_link. */
 export function verifyMagic(token) {
-  const p = jwt.verify(String(token || ''), secret(), { algorithms: ['HS256'] });
-  if (p.kind !== 'magic') throw new Error('Not a login link');
+  const raw = String(token || '').trim();
+  if (!raw) throw new MagicLinkError('malformed', 'empty token');
+  let p;
+  try {
+    p = jwt.verify(raw, secret(), { algorithms: ['HS256'] });
+  } catch (err) {
+    if (err.name === 'TokenExpiredError') {
+      const d = jwt.decode(raw) || {};
+      throw new MagicLinkError('expired', err.message, { expiredAt: err.expiredAt, issuedAt: d.iat ? new Date(d.iat * 1000) : null, payload: d });
+    }
+    if (err.message === 'invalid signature') throw new MagicLinkError('bad_signature', err.message, { payload: jwt.decode(raw) || {} });
+    throw new MagicLinkError('malformed', err.message);
+  }
+  if (p.kind !== 'magic') throw new MagicLinkError('not_a_link', `token kind ${p.kind}`, { payload: p });
   return p;
 }
 

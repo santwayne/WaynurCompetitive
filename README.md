@@ -10,7 +10,7 @@ It runs the **Waynur Loop** on every class:
 4. **Intervene**: a next-class re-teach list, plus a 5-question practice set for each weak student, with hints from the centre's own notes. Practice links go out on WhatsApp.
 5. **Verify**: a one-click parallel re-test on fresh questions, compared only for the students who took both tests.
 
-Marking follows the exam pattern of the batch, e.g. SSC CGL +2 / −0.5 and RRB NTPC +1 / −0.33. Shared patterns are seeded and kept by the Waynur team; each centre can add, edit and delete its own on the **Exam patterns** page (owner / academic head), or copy a shared one and change its marking.
+Marking follows the exam pattern of the batch, e.g. SSC CGL +2 / −0.5 and RRB NTPC +1 / −1/3. Marks can be typed as fractions ("1/3") and are stored to 8 decimals; only a student's total is rounded to 2 decimals. Shared patterns are seeded and kept by the Waynur team; each centre can add, edit and delete its own on the **Exam patterns** page (owner / academic head), or copy a shared one and change its marking.
 
 A batch can have **sections** (e.g. Morning / Evening, A / B). Each student sits in at most one section of a batch, and a test is for the whole batch or for one section only: only that section gets the WhatsApp link, sees the test, and counts in its diagnosis.
 
@@ -21,8 +21,10 @@ A batch can have **sections** (e.g. Morning / Evening, A / B). Each student sits
 A single database serves many centres. Every query is scoped by the `centre_id` in the signed-in token, never by a value from the request.
 
 ## Syllabus, classes, attendance, progress
-- **Syllabus**: the owner / academic head uploads each batch's topics in teaching order (Batch → Syllabus & classes). Teachers plan date-wise classes from it and mark them done; done classes count as covered.
-- **Batch teachers** (Batch page): they approve what goes to parents. No teacher set = the owner approves.
+- **Syllabus**: the owner / academic head uploads each batch's topics in teaching order (Batch → Syllabus & classes), or presses **Load sample syllabus** (SSC CGL / CHSL: Quant, Reasoning, English, GK, 10 topics each; `backend/data/sampleSyllabus.js`) to try it out.
+- **Class plan**: after a syllabus is saved, **Make class plan with AI** drafts a date-wise table (date, subject, topic, what is taught, status) on the chosen teaching days. Claude only decides how many classes a topic needs and words them; dates and topics are always the app's. Without AI it is one class per topic. The owner or teacher edits the table, then saves it.
+- **Class status**: Planned, In progress or Completed, set on the batch page or in **My classes** on the teacher's dashboard. Syllabus coverage ("X of Y") counts Completed classes.
+- **Batch teachers** (Batch page): they approve what goes to parents. No teacher set = the owner approves. A teacher (role Teacher) only sees and changes the batches they are ticked under, with those batches' students, tests and classes, in the panel, in the API and on WhatsApp.
 - **Attendance**: tick absent students in the panel, or read them from a photo of the paper register (Claude, AI plan). On WhatsApp a teacher just sends the photo to the centre's number; the bot asks which batch if needed, replies with the absent list, and parents of absent students get `wc_absent_parent` only after the teacher replies **OK** (`ABSENT 4,7` / `NONE` corrects the list). Photos are never stored.
 - **Progress report**: made automatically from 10:00 IST on the 1st of every month for last month (retried to the 5th; `PROGRESS_REPORTS=off` disables), with a short note per student written by Claude (plain note without AI). It goes to the batch teacher (`wc_teacher_approval`); parents get `wc_progress_report` only after **OK** (WhatsApp or panel). One report per batch per month.
 
@@ -31,7 +33,7 @@ Each centre sends from its own WhatsApp Business number, connected by the Waynur
 
 | Who | Gets on WhatsApp | Can send |
 |---|---|---|
-| Student | a link that opens each new test, and their practice set (links log them in, 72 h) | any message → their open tests and practice; login code (`wc_login_otp`) |
+| Student | a link that opens each new test, and their practice set (links log them in, 72 h; opening or previewing a link does not use it up; a refused link is logged as `[magic] … <reason>` in the server log) | any message → their open tests and practice; login code (`wc_login_otp`) |
 | Parent | a welcome when the student is added (`wc_parent_welcome`), score and weak topics after every test, an absent message (after the teacher's OK), the monthly progress report (after the teacher's OK) | `REPORT` → latest results |
 | Teacher (number saved under Team) | summary + re-teach list when the next-class plan is made; the monthly progress report to approve | `TESTS`, `REPORT 12`, `PLAN 12`, `PUBLISH 12`, `RETEST 12`, a register photo, `ABSENT 4,7`, `NONE`, `OK 15`, `NO 15`, `CLASSES` |
 
@@ -76,7 +78,7 @@ npm run dev                 # http://localhost:5174 (proxies /api to :4100)
 cd backend
 TEST_DATABASE_URL=postgres://user:pass@localhost:5432/wc_test npm test
 ```
-There are 9 unit tests for the loop rules and 24 end-to-end API tests (14 of them for the Super Admin panel and WhatsApp, against a fake Meta API). The end-to-end tests cover signup, the full loop, paper marking, late submits, data from another centre, and the teacher/lead permissions. **The test database is wiped on every run**, so never point TEST_DATABASE_URL at real data.
+There are unit tests for the loop rules and the class planner, and end-to-end API tests (14 of them for the Super Admin panel and WhatsApp, against a fake Meta API). The end-to-end tests cover signup, the full loop, paper marking, late submits, data from another centre, and the teacher/lead permissions. **The test database is wiped on every run**, so never point TEST_DATABASE_URL at real data.
 
 ## Deploy (one small server)
 ```bash

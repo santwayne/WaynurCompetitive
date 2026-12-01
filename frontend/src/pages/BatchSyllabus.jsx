@@ -7,6 +7,9 @@ import { Bar, ErrorNote, Loading, useApi } from '../components/ui.jsx';
 // class plan (teachers plan from the syllabus and mark classes done).
 
 const todayIST = () => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+export const STATUS_LABEL = { planned: 'Planned', in_progress: 'In progress', done: 'Completed', cancelled: 'Cancelled' };
+export const STATUS_STYLE = { planned: 'text-ink-soft', in_progress: 'text-amber-700', done: 'text-green-700', cancelled: 'text-ink-soft line-through' };
+const WEEKDAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
 const nice = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 
 function SyllabusEditor({ batchId, current, allTopics, onSaved, onClose }) {
@@ -19,8 +22,15 @@ function SyllabusEditor({ batchId, current, allTopics, onSaved, onClose }) {
   const move = (i, d) => { const o = [...order]; [o[i], o[i + d]] = [o[i + d], o[i]]; setOrder(o); };
   async function save() {
     setErr(null); setBusy(true);
-    try { await api(`/classes/batches/${batchId}/syllabus`, { method: 'PUT', body: { topicIds: order, add } }); onSaved(); }
+    try { const r = await api(`/classes/batches/${batchId}/syllabus`, { method: 'PUT', body: { topicIds: order, add } }); onSaved(r); }
     catch (x) { setErr(x.message); } finally { setBusy(false); }
+  }
+  async function loadSample() {
+    setErr(null);
+    try {
+      const r = await api('/classes/sample-syllabus');
+      setAdd((cur) => (cur.trim() ? `${cur.trim()}\n${r.text}` : r.text));
+    } catch (x) { setErr(x.message); }
   }
   const free = allTopics.filter((t) => !order.includes(t.id));
   return (
@@ -49,13 +59,116 @@ function SyllabusEditor({ batchId, current, allTopics, onSaved, onClose }) {
         </div>
       )}
       <div>
-        <label className="label" htmlFor="newtopics">New topics, one per line as "Subject: Topic" (added at the end, in this order)</label>
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <label className="label" htmlFor="newtopics">New topics, one per line as "Subject: Topic" (added at the end, in this order)</label>
+          <button type="button" className="mb-1 text-sm font-semibold text-terracotta" onClick={loadSample}>Load sample syllabus (SSC CGL / CHSL)</button>
+        </div>
         <textarea id="newtopics" className="input h-32" value={add} onChange={(e) => setAdd(e.target.value)} placeholder={'Quantitative Aptitude: Percentages\nQuantitative Aptitude: Profit & Loss\nReasoning: Syllogism'} />
       </div>
       <div className="flex gap-2">
         <button className="btn-primary" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save syllabus'}</button>
         <button className="btn-ghost" onClick={onClose}>Cancel</button>
       </div>
+    </div>
+  );
+}
+
+// AI class plan: the syllabus → a date-wise schedule the owner / teacher can
+// change row by row before saving. Nothing is saved until "Save class plan".
+function PlanGenerator({ batch, syllabus, staff, defaultTeacher, onSaved, onClose }) {
+  const [opt, setOpt] = useState({ startDate: todayIST(), weekdays: [1, 2, 3, 4, 5, 6], perDay: 1, section: '', teacherId: String(defaultTeacher ?? ''), includePlanned: false });
+  const [rows, setRows] = useState(null);
+  const [ai, setAi] = useState(false);
+  const [err, setErr] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const byTopic = new Map(syllabus.map((t) => [t.topic_id, t]));
+  const setO = (k) => (e) => setOpt({ ...opt, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+  const toggleDay = (d) => setOpt({ ...opt, weekdays: opt.weekdays.includes(d) ? opt.weekdays.filter((x) => x !== d) : [...opt.weekdays, d] });
+  const setRow = (i, patch) => setRows(rows.map((r, k) => (k === i ? { ...r, ...patch } : r)));
+
+  async function generate() {
+    setErr(null); setBusy(true);
+    try {
+      const r = await api(`/classes/batches/${batch.id}/plans/generate`, { method: 'POST', body: { ...opt, perDay: Number(opt.perDay), teacherId: opt.teacherId ? Number(opt.teacherId) : null, section: opt.section || null } });
+      setAi(r.ai);
+      setRows(r.classes.map((c, i) => ({ key: i, classDate: c.class_date, topicId: c.topic_id ? String(c.topic_id) : '', title: c.title, status: c.status })));
+    } catch (x) { setErr(x.message); } finally { setBusy(false); }
+  }
+  async function save() {
+    setErr(null);
+    const bad = rows.findIndex((r) => !r.classDate || (!r.topicId && !r.title.trim()));
+    if (bad >= 0) { setErr(`Row ${bad + 1}: give it a date and a topic or what is taught.`); return; }
+    setBusy(true);
+    try {
+      const r = await api(`/classes/batches/${batch.id}/plans/bulk`, { method: 'POST', body: { plans: rows.map((x) => ({
+        classDate: x.classDate, topicId: x.topicId ? Number(x.topicId) : null, title: x.title, status: x.status,
+        section: opt.section || null, teacherId: opt.teacherId ? Number(opt.teacherId) : undefined,
+      })) } });
+      onSaved(r);
+    } catch (x) { setErr(x.message); } finally { setBusy(false); }
+  }
+
+  return (
+    <div className="space-y-4 rounded-lg border border-terracotta p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-semibold">Class plan from the syllabus</h3>
+        <button type="button" className="text-sm text-ink-soft" onClick={onClose}>Close</button>
+      </div>
+      <ErrorNote error={err} />
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div><label className="label" htmlFor="gs">First class on</label><input id="gs" type="date" className="input" value={opt.startDate} onChange={setO('startDate')} /></div>
+        <div><label className="label" htmlFor="gp">Classes a day</label><input id="gp" type="number" min="1" max="6" className="input" value={opt.perDay} onChange={setO('perDay')} /></div>
+        <div><label className="label" htmlFor="gt">Teacher</label>
+          <select id="gt" className="input" value={opt.teacherId} onChange={setO('teacherId')}>
+            <option value="">Not set</option>{staff.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+          </select></div>
+        {(batch.sections || []).length > 0 ? (
+          <div><label className="label" htmlFor="gsec">For</label>
+            <select id="gsec" className="input" value={opt.section} onChange={setO('section')}>
+              <option value="">Whole batch</option>{batch.sections.map((x) => <option key={x} value={x}>Section {x}</option>)}
+            </select></div>
+        ) : <div />}
+        <div className="sm:col-span-2 lg:col-span-4">
+          <span className="label">Teaching days</span>
+          <div className="flex flex-wrap gap-3 text-sm">
+            {WEEKDAYS.map(([d, name]) => <label key={d} className="flex items-center gap-1"><input type="checkbox" checked={opt.weekdays.includes(d)} onChange={() => toggleDay(d)} />{name}</label>)}
+            <label className="ml-4 flex items-center gap-1 text-ink-soft"><input type="checkbox" checked={opt.includePlanned} onChange={setO('includePlanned')} />Include topics already planned</label>
+          </div>
+        </div>
+      </div>
+      <button type="button" className="btn-primary" disabled={busy} onClick={generate}>{busy && !rows ? 'Making the plan…' : rows ? 'Make it again' : 'Make class plan with AI'}</button>
+
+      {rows && (
+        <div className="space-y-3">
+          <p className="text-sm text-ink-soft">{rows.length} classes{ai ? ', planned by AI' : ' (one per topic; AI was not available)'}. Change anything below, then save.</p>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead><tr className="text-left text-ink-soft"><th className="py-2 pr-2">#</th><th className="pr-2">Date</th><th className="pr-2">Subject</th><th className="pr-2">Topic</th><th className="pr-2">What is taught</th><th className="pr-2">Status</th><th /></tr></thead>
+              <tbody>
+                {rows.map((r, i) => (
+                  <tr key={r.key} className="border-t border-border align-top">
+                    <td className="py-2 pr-2 text-ink-soft">{i + 1}</td>
+                    <td className="py-1 pr-2"><input type="date" className="input !w-36" aria-label={`Date of class ${i + 1}`} value={r.classDate} onChange={(e) => setRow(i, { classDate: e.target.value })} /></td>
+                    <td className="py-2 pr-2 whitespace-nowrap">{byTopic.get(Number(r.topicId))?.subject || '–'}</td>
+                    <td className="py-1 pr-2"><select className="input !w-48" aria-label={`Topic of class ${i + 1}`} value={r.topicId} onChange={(e) => setRow(i, { topicId: e.target.value })}>
+                      <option value="">No topic</option>{syllabus.map((t) => <option key={t.topic_id} value={t.topic_id}>{t.name}</option>)}
+                    </select></td>
+                    <td className="py-1 pr-2"><input className="input min-w-[14rem]" maxLength={200} aria-label={`What is taught in class ${i + 1}`} value={r.title} onChange={(e) => setRow(i, { title: e.target.value })} /></td>
+                    <td className="py-1 pr-2"><select className="input !w-36" aria-label={`Status of class ${i + 1}`} value={r.status} onChange={(e) => setRow(i, { status: e.target.value })}>
+                      {['planned', 'in_progress', 'done'].map((x) => <option key={x} value={x}>{STATUS_LABEL[x]}</option>)}
+                    </select></td>
+                    <td className="py-2"><button type="button" className="text-destructive" aria-label={`Remove class ${i + 1}`} onClick={() => setRows(rows.filter((_, k) => k !== i))}>×</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn-ghost" onClick={() => setRows([...rows, { key: Date.now(), classDate: rows[rows.length - 1]?.classDate || opt.startDate, topicId: '', title: '', status: 'planned' }])}>Add a row</button>
+            <button type="button" className="btn-primary" disabled={busy || !rows.length} onClick={save}>{busy ? 'Saving…' : `Save class plan (${rows.length})`}</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -110,32 +223,44 @@ export default function BatchSyllabus() {
   const [adding, setAdding] = useState(false);
   const [editPlan, setEditPlan] = useState(null);
   const [showPast, setShowPast] = useState(false);
+  const [planning, setPlanning] = useState(false);
   const [err, setErr] = useState(null);
   if (error) return <ErrorNote error={error} />;
   if (!data) return <Loading />;
-  const [{ batch }, syl, { plans }, { topics }, { staff }, me] = data;
+  const [{ batch, teachers }, syl, { plans }, { topics }, { staff }, me] = data;
   const myId = me.user?.id ?? staff.find((u) => u.email === me.user?.email)?.id ?? staff[0]?.id;
   const today = todayIST();
-  const upcoming = plans.filter((p) => p.class_date >= today || p.status === 'planned');
+  const upcoming = plans.filter((p) => p.class_date >= today || p.status === 'planned' || p.status === 'in_progress');
   const past = plans.filter((p) => !upcoming.includes(p)).reverse();
   async function act(fn) { setErr(null); try { await fn(); reload(); } catch (x) { setErr(x.message); } }
+  const defaultTeacher = s.role === 'teacher' ? myId : (teachers[0]?.id ?? myId);
+  const setStatus = (p, status) => act(() => api(`/classes/plans/${p.id}`, { method: 'PATCH', body: { status } }));
   const blank = { classDate: today, topicId: syl.topics.find((t) => !t.covered_on && !t.planned_on)?.topic_id ?? '', title: '', notes: '', teacherId: String(myId ?? ''), section: '' };
 
   const Row = ({ p }) => (
-    <li className={`flex flex-wrap items-start justify-between gap-3 py-3 ${p.status === 'cancelled' ? 'opacity-50' : ''}`}>
-      <div>
-        <div className="text-sm text-ink-soft">{nice(p.class_date)}{p.section ? ` · Section ${p.section}` : ''} · {p.teacher || 'no teacher'}</div>
-        <div className="font-semibold">{p.title}{p.status === 'done' && <span className="ml-2 rounded bg-joy-leaf/20 px-1.5 py-0.5 text-xs text-green-800">Done</span>}{p.status === 'cancelled' && <span className="ml-2 text-xs">(cancelled)</span>}</div>
-        {p.notes && <div className="text-sm text-ink-soft">{p.notes}</div>}
-      </div>
-      <div className="flex flex-wrap gap-3 text-sm font-semibold">
-        {p.status === 'planned' && <button className="text-green-700" onClick={() => act(() => api(`/classes/plans/${p.id}`, { method: 'PATCH', body: { status: 'done' } }))}>Mark done</button>}
-        {p.status !== 'planned' && <button className="text-ink-soft" onClick={() => act(() => api(`/classes/plans/${p.id}`, { method: 'PATCH', body: { status: 'planned' } }))}>Undo</button>}
-        <button className="text-terracotta" onClick={() => setEditPlan(p)}>Edit</button>
-        {p.status === 'planned' && <button className="text-ink-soft" onClick={() => act(() => api(`/classes/plans/${p.id}`, { method: 'PATCH', body: { status: 'cancelled' } }))}>Cancel class</button>}
+    <tr className={`border-t border-border align-top ${p.status === 'cancelled' ? 'opacity-50' : ''}`}>
+      <td className="whitespace-nowrap py-2 pr-3">{nice(p.class_date)}{p.section ? <div className="text-xs text-ink-soft">Section {p.section}</div> : null}</td>
+      <td className="py-2 pr-3">{p.subject || '–'}</td>
+      <td className="py-2 pr-3"><div className="font-medium">{p.title}</div>{p.topic && p.topic !== p.title && <div className="text-xs text-ink-soft">{p.topic}</div>}{p.notes && <div className="text-xs text-ink-soft">{p.notes}</div>}</td>
+      <td className="py-2 pr-3 text-ink-soft">{p.teacher || '–'}</td>
+      <td className="py-1 pr-3">
+        <select className={`input !w-36 ${STATUS_STYLE[p.status]}`} aria-label={`Status of ${p.title}`} value={p.status} onChange={(e) => setStatus(p, e.target.value)}>
+          {['planned', 'in_progress', 'done', 'cancelled'].map((x) => <option key={x} value={x}>{STATUS_LABEL[x]}</option>)}
+        </select>
+      </td>
+      <td className="whitespace-nowrap py-2 text-sm font-semibold">
+        <button className="mr-3 text-terracotta" onClick={() => setEditPlan(p)}>Edit</button>
         <button className="text-destructive" onClick={() => window.confirm('Delete this class from the plan?') && act(() => api(`/classes/plans/${p.id}`, { method: 'DELETE' }))}>Delete</button>
-      </div>
-    </li>
+      </td>
+    </tr>
+  );
+  const Table = ({ list }) => (
+    <div className="overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead><tr className="text-left text-ink-soft"><th className="py-2 pr-3">Date</th><th className="pr-3">Subject</th><th className="pr-3">Topic</th><th className="pr-3">Teacher</th><th className="pr-3">Status</th><th /></tr></thead>
+        <tbody>{list.map((p) => <Row key={p.id} p={p} />)}</tbody>
+      </table>
+    </div>
   );
 
   return (
@@ -155,7 +280,8 @@ export default function BatchSyllabus() {
           </div>
         )}
         {editing ? (
-          <SyllabusEditor batchId={id} current={syl.topics} allTopics={topics} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); reload(); }} />
+          <SyllabusEditor batchId={id} current={syl.topics} allTopics={topics} onClose={() => setEditing(false)}
+            onSaved={(r) => { setEditing(false); if (r.topics?.some((t) => !t.covered_on && !t.planned_on)) setPlanning(true); reload(); }} />
         ) : syl.topics.length ? (
           <ol className="grid gap-x-6 text-sm sm:grid-cols-2">
             {syl.topics.map((t, i) => (
@@ -171,8 +297,17 @@ export default function BatchSyllabus() {
       <section className="card space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="h2">Class plan</h2>
-          {!adding && !editPlan && <button className="btn-primary" onClick={() => setAdding(true)}>Plan a class</button>}
+          {!adding && !editPlan && !planning && (
+            <div className="flex flex-wrap gap-2">
+              {syl.topics.length > 0 && <button className="btn-primary" onClick={() => setPlanning(true)}>Make class plan with AI</button>}
+              <button className="btn-ghost" onClick={() => setAdding(true)}>Plan one class</button>
+            </div>
+          )}
         </div>
+        {planning && (
+          <PlanGenerator batch={batch} syllabus={syl.topics} staff={staff} defaultTeacher={defaultTeacher}
+            onClose={() => setPlanning(false)} onSaved={() => { setPlanning(false); reload(); }} />
+        )}
         {adding && (
           <div className="rounded-lg border border-border p-4">
             <PlanForm batch={batch} syllabus={syl.topics} staff={staff} me={myId} initial={blank} submitLabel="Add to plan" onCancel={() => setAdding(false)}
@@ -187,12 +322,12 @@ export default function BatchSyllabus() {
               onSubmit={async (b) => { await api(`/classes/plans/${editPlan.id}`, { method: 'PATCH', body: b }); setEditPlan(null); reload(); }} />
           </div>
         )}
-        {upcoming.length ? <ul className="divide-y divide-border">{upcoming.map((p) => <Row key={p.id} p={p} />)}</ul>
-          : <p className="text-sm text-ink-soft">Nothing planned. Plan the next classes from the syllabus; teachers see theirs on the Batches page and by sending CLASSES on WhatsApp.</p>}
+        {upcoming.length ? <Table list={upcoming} />
+          : <p className="text-sm text-ink-soft">Nothing planned. Make the plan from the syllabus; teachers see theirs on the Batches page (My classes) and by sending CLASSES on WhatsApp.</p>}
         {past.length > 0 && (
           <div>
             <button className="text-sm font-semibold text-terracotta" onClick={() => setShowPast(!showPast)}>{showPast ? 'Hide' : 'Show'} past classes ({past.length})</button>
-            {showPast && <ul className="divide-y divide-border">{past.map((p) => <Row key={p.id} p={p} />)}</ul>}
+            {showPast && <Table list={past} />}
           </div>
         )}
       </section>

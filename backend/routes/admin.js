@@ -4,7 +4,7 @@ import jwt from 'jsonwebtoken';
 import pool from '../config/db.js';
 import { loginLimiter } from '../middleware/rateLimit.js';
 import { requireAuth, requireSuperAdmin } from '../middleware/auth.js';
-import { bad, intId, normalizePhone, notFound, route, text } from '../services/util.js';
+import { bad, intId, normalizePhone, notFound, parseMarks, route, text } from '../services/util.js';
 import { connectCentre, connectionInfo, createTemplates, disconnectCentre, sendLogged, templateStatus } from '../services/whatsapp.js';
 import { TEMPLATES, templateLang } from '../services/waTemplates.js';
 import { anthropicKey, anthropicModel, DEFAULT_MODEL, removeSetting, saveSecret, saveValue } from '../services/settings.js';
@@ -271,8 +271,8 @@ router.get('/exam-patterns', route(async (req, res) => {
 
 function patternFields(b) {
   const duration = Number(b.durationMin);
-  const correct = Number(b.marksCorrect);
-  const wrong = Number(b.marksWrong ?? 0);
+  const correct = parseMarks(b.marksCorrect);
+  const wrong = parseMarks(b.marksWrong ?? 0);
   if (!Number.isInteger(duration) || duration <= 0) throw bad('Duration must be minutes, e.g. 60');
   if (!(correct > 0) || !(wrong >= 0)) throw bad('Check the marks: correct > 0, wrong ≥ 0');
   const sections = Array.isArray(b.sections) ? b.sections.map((x) => ({ subject: text(x.subject, 'Section subject', { max: 120 }), questions: intId(x.questions, 'section questions') })) : [];

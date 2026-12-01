@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { api, getSession, KIND_LABEL } from '../api.js';
+import { api, getSession, KIND_LABEL, fmtMarks } from '../api.js';
 import { CsvBox, ErrorNote, Loading, useApi } from '../components/ui.jsx';
 
 // One student row: edit details, move to another batch, take out of this
@@ -89,7 +89,7 @@ function PatternEdit({ batch, patterns, onDone }) {
     <div className="flex flex-wrap items-center gap-2 text-sm">
       <label htmlFor="bpat" className="text-ink-soft">Exam pattern</label>
       <select id="bpat" className="input w-auto py-1" value={v} onChange={(e) => { setOk(false); setV(e.target.value); }}>
-        {patterns.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.version}) · +{Number(p.marks_correct)} / −{Number(p.marks_wrong)}</option>)}
+        {patterns.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.version}) · +{fmtMarks(p.marks_correct)} / −{fmtMarks(p.marks_wrong)}</option>)}
         <option value="none">No exam pattern (+1, no negative marking)</option>
       </select>
       <button className="btn-ghost px-3 py-1" onClick={save}>Save</button>

@@ -87,6 +87,10 @@ test('students: edit name and mobile, mark as left (frees the limit), restore, m
   const full = await request(app).post('/api/centre/students').set(auth(S.owner)).send({ name: 'Ch', phone: '9876500003', batchId: a });
   assert.equal(full.status, 400);
 
+  // A teacher can only edit students of a batch they teach (ticked under Batch teachers).
+  const tid = (await request(app).get('/api/centre/staff').set(auth(S.owner))).body.staff.find((u) => u.role === 'teacher').id;
+  assert.equal((await request(app).patch(`/api/centre/students/${s1}`).set(auth(S.teacher)).send({ name: 'Aman' })).status, 404);
+  assert.equal((await request(app).put(`/api/centre/batches/${a}/teachers`).set(auth(S.owner)).send({ userIds: [tid] })).status, 200);
   const e = await request(app).patch(`/api/centre/students/${s1}`).set(auth(S.teacher)).send({ name: 'Aman', phone: '+91 98765 00009', roll_no: '7' });
   assert.equal(e.status, 200, JSON.stringify(e.body));
   assert.equal(e.body.student.phone, '9876500009');

@@ -382,3 +382,37 @@ CREATE TABLE IF NOT EXISTS wa_teacher_state (
   state       JSONB NOT NULL,
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- ── Centre feedback 2 (Dec 2026) ───────────────────────────────────────────
+-- A class can be "in progress" (started, not finished). Completed = 'done'.
+ALTER TABLE class_plans DROP CONSTRAINT IF EXISTS class_plans_status_check;
+ALTER TABLE class_plans ADD CONSTRAINT class_plans_status_check CHECK (status IN ('planned', 'in_progress', 'done', 'cancelled'));
+
+-- Negative marking with full precision: 1/3 is stored as 0.33333333, not
+-- 0.33 (which made 2 right + 4 wrong = 0.68 instead of 0.67). Scores are
+-- worked out with these and only the total is rounded to 2 decimals.
+ALTER TABLE exam_patterns ALTER COLUMN marks_correct TYPE NUMERIC(12,8);
+ALTER TABLE exam_patterns ALTER COLUMN marks_wrong TYPE NUMERIC(12,8);
+ALTER TABLE tests ALTER COLUMN marks_correct TYPE NUMERIC(12,8);
+ALTER TABLE tests ALTER COLUMN marks_wrong TYPE NUMERIC(12,8);
+-- Values that were thirds cut to 2 decimals become exact thirds again, and the
+-- scores of tests that used them are worked out again from the saved answers.
+DO $$
+DECLARE fixed INT[];
+BEGIN
+  UPDATE exam_patterns SET marks_wrong = 1.0/3 WHERE marks_wrong = 0.33;
+  UPDATE exam_patterns SET marks_wrong = 2.0/3 WHERE marks_wrong IN (0.66, 0.67);
+  UPDATE exam_patterns SET marks_correct = 1.0/3 WHERE marks_correct = 0.33;
+  WITH t AS (
+    UPDATE tests SET marks_wrong = CASE WHEN marks_wrong = 0.33 THEN 1.0/3 ELSE 2.0/3 END
+     WHERE marks_wrong IN (0.33, 0.66, 0.67) RETURNING id)
+  SELECT array_agg(id) INTO fixed FROM t;
+  IF fixed IS NOT NULL THEN
+    UPDATE attempts a SET score = round(x.score, 2)
+      FROM (SELECT r.attempt_id,
+                   sum(CASE WHEN r.is_correct THEN t.marks_correct WHEN r.chosen_index IS NOT NULL THEN -t.marks_wrong ELSE 0 END) AS score
+              FROM responses r JOIN attempts a2 ON a2.id = r.attempt_id JOIN tests t ON t.id = a2.test_id
+             WHERE t.id = ANY(fixed) GROUP BY r.attempt_id) x
+     WHERE a.id = x.attempt_id AND a.submitted_at IS NOT NULL;
+  END IF;
+END $$;
