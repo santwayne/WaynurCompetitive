@@ -68,7 +68,9 @@ function WhatsAppForm({ centreId, info, onSaved }) {
       <ErrorNote error={err} />{msg && <p className="text-sm text-green-700">{msg}</p>}
       {/* Not a login form: no password-type field, autofill off, so Chrome neither fills the
           admin email/password here nor offers to save the token as a password. */}
-      <form className="grid gap-3 sm:grid-cols-2" autoComplete="off" data-lpignore="true" onSubmit={(e) => { e.preventDefault(); run(async () => { await api(`/admin/centres/${centreId}/whatsapp`, { method: 'PUT', body: f }); setF({ ...f, accessToken: '' }); setMsg('Connected. Meta accepted the keys.'); onSaved(); }); }}>
+      <form className="grid gap-3 sm:grid-cols-2" autoComplete="off" data-lpignore="true" onSubmit={(e) => { e.preventDefault(); run(async () => { const r = await api(`/admin/centres/${centreId}/whatsapp`, { method: 'PUT', body: f }); setF({ ...f, accessToken: '' });
+          const made = Array.isArray(r.templates) ? r.templates.filter((t) => t.action === 'created').length : 0;
+          setMsg(`Connected. Meta accepted the keys.${Array.isArray(r.templates) ? ` ${made ? `${made} message templates sent to Meta for approval.` : 'All message templates already exist.'}` : r.templates?.error ? ` Templates not created: ${r.templates.error}` : ' Add the WhatsApp Business Account ID to create the message templates from here.'}`); onSaved(); }); }}>
         <div><label className="label" htmlFor="wn">WhatsApp Business number</label><input id="wn" name="wa-display-number" className="input" inputMode="tel" autoComplete="off" data-lpignore="true" value={f.number} onChange={set('number')} placeholder="+91 98140 00000" required /></div>
         <div><label className="label" htmlFor="wp">Phone Number ID</label><input id="wp" name="wa-phone-number-id" className="input" inputMode="numeric" autoComplete="off" data-lpignore="true" value={f.phoneNumberId} onChange={set('phoneNumberId')} required /></div>
         <div><label className="label" htmlFor="ww">WhatsApp Business Account ID</label><input id="ww" name="wa-business-account-id" className="input" inputMode="numeric" autoComplete="off" data-lpignore="true" value={f.wabaId} onChange={set('wabaId')} /></div>
@@ -84,6 +86,54 @@ function WhatsAppForm({ centreId, info, onSaved }) {
           <button className="btn-ghost" disabled={busy}>Send test</button>
           <p className="w-full text-xs text-ink-soft">First send "hi" to the centre's number from that phone: Meta only allows plain messages within 24 hours of the person writing.</p>
         </form>
+      )}
+    </section>
+  );
+}
+
+// The message templates on the centre's WhatsApp Business Account: status
+// from Meta, and one button that creates every missing one through the API.
+const T_STYLE = { APPROVED: 'bg-green-100 text-green-800', PENDING: 'bg-amber-warm/20', IN_APPEAL: 'bg-amber-warm/20', REJECTED: 'bg-destructive/10 text-destructive', MISSING: 'bg-secondary', PAUSED: 'bg-destructive/10 text-destructive', DISABLED: 'bg-destructive/10 text-destructive' };
+function Templates({ centreId, info }) {
+  const [rows, setRows] = useState(null);
+  const [err, setErr] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const [busy, setBusy] = useState(null);
+  async function run(what, fn) { setErr(null); setMsg(null); setBusy(what); try { await fn(); } catch (x) { setErr(x.message); } finally { setBusy(null); } }
+  const load = () => run('load', async () => setRows((await api(`/admin/centres/${centreId}/whatsapp/templates`)).templates));
+  const create = () => run('create', async () => {
+    const r = (await api(`/admin/centres/${centreId}/whatsapp/templates`, { method: 'POST' })).templates;
+    setRows(r);
+    const made = r.filter((t) => t.action === 'created').length;
+    const bad = r.filter((t) => t.action === 'error').length;
+    setMsg(`${made} template${made === 1 ? '' : 's'} sent to Meta for approval${bad ? `, ${bad} failed (see below)` : ''}. Approval usually takes minutes, sometimes up to a day. Press "Check status" later.`);
+  });
+  if (!info.connected) return null;
+  const missing = rows ? rows.filter((t) => t.status === 'MISSING' || t.other_language).length : null;
+  return (
+    <section className="card space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="h2">Message templates</h2>
+        <div className="flex gap-2">
+          <button className="btn-ghost" disabled={!!busy || !info.waba_id} onClick={load}>{busy === 'load' ? 'Checking…' : 'Check status'}</button>
+          <button className="btn-primary" disabled={!!busy || !info.waba_id} onClick={create}>{busy === 'create' ? 'Creating…' : missing === 0 ? 'All created' : 'Create missing templates'}</button>
+        </div>
+      </div>
+      {!info.waba_id && <p className="text-sm text-destructive">Add the WhatsApp Business Account ID above (and press Update) to create templates from here.</p>}
+      <p className="text-sm text-ink-soft">Every template the app sends must be approved on this centre's WhatsApp account. "Create missing templates" makes all of them in Meta in one go; ones that already exist are left alone. Without approval, those messages show as failed.</p>
+      <ErrorNote error={err} />{msg && <p className="rounded-lg bg-secondary px-3 py-2 text-sm">{msg}</p>}
+      {rows && (
+        <table className="w-full text-sm">
+          <thead><tr className="text-left text-ink-soft"><th className="py-2">Template</th><th>Category</th><th>Language</th><th>Status</th></tr></thead>
+          <tbody>{rows.map((t) => (
+            <tr key={t.key} className="border-t border-border align-top">
+              <td className="py-2 font-mono text-xs">{t.name}</td><td>{t.category.toLowerCase()}</td><td>{t.language}{t.other_language ? ' (wrong language)' : ''}</td>
+              <td><span className={`rounded px-2 py-0.5 text-xs font-semibold ${T_STYLE[t.status] || 'bg-secondary'}`}>{t.status.toLowerCase().replace('_', ' ')}</span>
+                {t.rejected_reason && <div className="text-xs text-destructive">{t.rejected_reason}</div>}
+                {t.error && <div className="text-xs text-destructive">{t.error}</div>}</td>
+            </tr>))}
+          </tbody>
+        </table>
       )}
     </section>
   );
@@ -163,6 +213,7 @@ export default function AdminCentre() {
       </section>
       <PlanForm centre={c} onSaved={reload} />
       <WhatsAppForm key={whatsapp.phone_number_id || 'none'} centreId={c.id} info={whatsapp} onSaved={reload} />
+      <Templates key={`t-${whatsapp.waba_id || 'none'}`} centreId={c.id} info={whatsapp} />
       <Staff centreId={c.id} staff={staff} />
       <section className="card">
         <h2 className="h2 mb-2">Batches</h2>

@@ -11,7 +11,7 @@ export default function AdminTemplates() {
     <div className="space-y-6">
       <div>
         <h1 className="h1">WhatsApp set-up</h1>
-        <p className="text-sm text-ink-soft">For every new centre: create these templates on the centre's WhatsApp Business Account (WhatsApp Manager → Message templates), wait for approval, then connect the number on the centre's page.</p>
+        <p className="text-sm text-ink-soft">For every new centre, connect the number on the centre's page <strong>with its WhatsApp Business Account ID</strong>: all these templates are then created in Meta automatically, and the centre's page shows their approval status ("Message templates" → Check status / Create missing templates). The text below is for reference, or to create one by hand in WhatsApp Manager → Message templates.</p>
       </div>
       <section className="card space-y-1 text-sm">
         <h2 className="h2 mb-1">Webhook (once, in the Meta app)</h2>

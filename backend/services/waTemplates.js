@@ -1,8 +1,12 @@
-// The WhatsApp message templates this app sends. Each one must be created
-// and approved on EVERY centre's WhatsApp Business Account (Meta Business
-// Manager → WhatsApp Manager → Message templates) with exactly this name,
-// category, language and variable order. The Super Admin panel lists them,
-// and HANDOVER doc for Sant has the copy-paste text.
+// The WhatsApp message templates this app sends. Each one must exist and be
+// approved on EVERY centre's WhatsApp Business Account with exactly this
+// name, category, language and variable order. The Super Admin panel creates
+// them all through Meta's API (Centre → WhatsApp → Create templates; also
+// automatically when a number is connected with its WABA ID) and shows their
+// approval status. Meta rejects a body that starts or ends with a variable,
+// so every body has plain words before {{1}} and after the last one.
+// Changing a body here does NOT change a template Meta already approved:
+// add a new name instead (sending uses the name and the variable count).
 //
 // Language: WA_TEMPLATE_LANG (default "en"). If a centre wants Hindi,
 // create the same names in Hindi and set the language for that server.
@@ -11,14 +15,14 @@ export const TEMPLATES = {
   test_open: {
     name: 'wc_test_open',
     category: 'UTILITY',
-    body: 'Hi {{1}}, a new test "{{2}}" is open at {{3}}. Start it here: {{4}}',
+    body: 'Hi {{1}}, a new test "{{2}}" is open at {{3}}. Start it here: {{4}} (the link works for 3 days).',
     example: ['Aman', 'Percentages exit ticket', 'Gill Academy', 'https://competitive.waynur.com/go/abc123'],
     sentTo: 'Students in the batch, when a teacher publishes an online test',
   },
   practice: {
     name: 'wc_practice',
     category: 'UTILITY',
-    body: 'Hi {{1}}, your teacher at {{2}} has set practice questions on {{3}} for you. Practice here: {{4}}',
+    body: 'Hi {{1}}, your teacher at {{2}} has set practice questions on {{3}} for you. Practice here: {{4}} (the link works for 3 days).',
     example: ['Aman', 'Gill Academy', 'Time & Work', 'https://competitive.waynur.com/go/abc123'],
     sentTo: 'Each weak student, when the teacher creates the next-class plan',
   },
@@ -32,7 +36,7 @@ export const TEMPLATES = {
   teacher_report: {
     name: 'wc_teacher_report',
     category: 'UTILITY',
-    body: '{{1}}: "{{2}}" is ready. {{3}} students submitted. Re-teach next class: {{4}}. Reply REPORT {{5}} for details.',
+    body: 'Update from {{1}}: "{{2}}" is ready. {{3}} students submitted. Re-teach next class: {{4}}. Reply REPORT {{5}} for details.',
     example: ['Gill Academy', 'Percentages exit ticket', '28 of 30', 'Time & Work (41%)', '12'],
     sentTo: 'The teacher who made the test, when the next-class plan is created',
   },
@@ -46,7 +50,7 @@ export const TEMPLATES = {
   absent_parent: {
     name: 'wc_absent_parent',
     category: 'UTILITY',
-    body: '{{1}}: {{2}} was absent from the {{3}} class on {{4}}. If this is not right, please contact the centre.',
+    body: 'Attendance from {{1}}: {{2}} was absent from the {{3}} class on {{4}}. If this is not right, please contact the centre.',
     example: ['Gill Academy', 'Aman Gill', 'SSC CGL Morning', '1 Dec 2026'],
     sentTo: "The parent of each absent student, when the teacher saves the day's attendance and presses Send",
   },
@@ -60,7 +64,7 @@ export const TEMPLATES = {
   teacher_approval: {
     name: 'wc_teacher_approval',
     category: 'UTILITY',
-    body: '{{1}}: {{2}} is ready for parents. {{3}} Reply OK {{4}} to send it, or NO {{4}} to stop it.',
+    body: 'Update from {{1}}: {{2}} is ready for parents. {{3}} Reply OK {{4}} to send it, or NO to stop it.',
     example: ['Gill Academy', 'The November 2026 progress report for SSC CGL Morning (28 students)', 'Average attendance 86%, average test score 61%. See it: https://competitive.waynur.com/batch/3/progress?month=2026-11', '15'],
     sentTo: 'The batch teacher (or the owner if the batch has no teacher) on the 1st of every month; parents get the report only after OK',
   },
@@ -74,3 +78,21 @@ export const TEMPLATES = {
 };
 
 export const templateLang = () => process.env.WA_TEMPLATE_LANG || 'en';
+
+/** The body Meta's "create template" API expects for one of our templates. */
+export function templateCreateBody(key) {
+  const t = TEMPLATES[key];
+  const base = { name: t.name, language: templateLang(), category: t.category };
+  if (t.category === 'AUTHENTICATION') {
+    // Meta writes an authentication template's text itself; we only choose the options.
+    return {
+      ...base,
+      components: [
+        { type: 'BODY', add_security_recommendation: true },
+        { type: 'FOOTER', code_expiration_minutes: 10 },
+        { type: 'BUTTONS', buttons: [{ type: 'OTP', otp_type: 'COPY_CODE', text: 'Copy code' }] },
+      ],
+    };
+  }
+  return { ...base, components: [{ type: 'BODY', text: t.body, example: { body_text: [t.example] } }] };
+}

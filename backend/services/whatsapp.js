@@ -1,6 +1,6 @@
 import pool from '../config/db.js';
 import { decryptSecret, encryptSecret, maskSecret } from './secretBox.js';
-import { TEMPLATES, templateLang } from './waTemplates.js';
+import { TEMPLATES, templateCreateBody, templateLang } from './waTemplates.js';
 import { HttpError } from './util.js';
 
 // Same model as Waynur's services/whatsappService.js + whatsappConnection.js:
@@ -180,6 +180,62 @@ export async function connectCentre({ centreId, number, phoneNumberId, accessTok
   );
   clearWhatsAppCache(centreId);
   return { ...(await connectionInfo(centreId)), quality: check.quality };
+}
+
+// ── Message templates on the centre's WhatsApp Business Account ───────────
+async function wabaCreds(centreId) {
+  const { rows } = await pool.query('SELECT waba_id FROM centre_whatsapp WHERE centre_id = $1', [centreId]);
+  if (!rows.length) throw new HttpError(400, 'Connect the centre\'s WhatsApp first');
+  if (!rows[0].waba_id) throw new HttpError(400, 'Add the WhatsApp Business Account ID (WhatsApp Manager → Account tools / API Setup), then try again');
+  const creds = await getCentreWhatsApp(centreId);
+  if (!creds) throw new HttpError(400, 'The saved WhatsApp token cannot be read. Connect the number again.');
+  return { waba: rows[0].waba_id, token: creds.accessToken };
+}
+
+async function metaTemplates(waba, token) {
+  const out = [];
+  let path = `${encodeURIComponent(waba)}/message_templates?fields=name,status,language,category,rejected_reason&limit=200`;
+  for (let page = 0; path && page < 10; page += 1) {
+    const d = await graph(path, { token });
+    out.push(...(d.data || []));
+    const next = d.paging?.next;
+    path = next ? next.replace(/^https?:\/\/[^/]+\/(v[\d.]+\/)?/, '') : null;
+  }
+  return out;
+}
+
+/** Our templates and where each stands in Meta: APPROVED, PENDING, REJECTED, or missing. */
+export async function templateStatus(centreId) {
+  const { waba, token } = await wabaCreds(centreId);
+  let existing;
+  try { existing = await metaTemplates(waba, token); }
+  catch (err) { throw new HttpError(400, `Meta did not return the templates: ${err.message}`); }
+  const lang = templateLang();
+  return Object.entries(TEMPLATES).map(([key, t]) => {
+    const hit = existing.find((x) => x.name === t.name && x.language === lang) || existing.find((x) => x.name === t.name);
+    return {
+      key, name: t.name, category: t.category, language: hit?.language || lang,
+      status: hit ? hit.status : 'MISSING', rejected_reason: hit?.rejected_reason && hit.rejected_reason !== 'NONE' ? hit.rejected_reason : null,
+      other_language: Boolean(hit && hit.language !== lang),
+    };
+  });
+}
+
+/** Creates every template the centre does not have yet (in WA_TEMPLATE_LANG). Safe to press again. */
+export async function createTemplates(centreId) {
+  const { waba, token } = await wabaCreds(centreId);
+  const before = await templateStatus(centreId);
+  const results = [];
+  for (const t of before) {
+    if (t.status !== 'MISSING' && !t.other_language) { results.push({ ...t, action: 'exists' }); continue; }
+    try {
+      const r = await graph(`${encodeURIComponent(waba)}/message_templates`, { method: 'POST', token, body: templateCreateBody(t.key) });
+      results.push({ ...t, action: 'created', status: r.status || 'PENDING', language: templateLang(), other_language: false });
+    } catch (err) {
+      results.push({ ...t, action: 'error', error: err.message });
+    }
+  }
+  return results;
 }
 
 export async function disconnectCentre(centreId) {

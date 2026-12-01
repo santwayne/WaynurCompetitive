@@ -5,7 +5,7 @@ import pool from '../config/db.js';
 import { loginLimiter } from '../middleware/rateLimit.js';
 import { requireAuth, requireSuperAdmin } from '../middleware/auth.js';
 import { bad, intId, normalizePhone, notFound, route, text } from '../services/util.js';
-import { connectCentre, connectionInfo, disconnectCentre, sendLogged } from '../services/whatsapp.js';
+import { connectCentre, connectionInfo, createTemplates, disconnectCentre, sendLogged, templateStatus } from '../services/whatsapp.js';
 import { TEMPLATES, templateLang } from '../services/waTemplates.js';
 import { anthropicKey, anthropicModel, DEFAULT_MODEL, removeSetting, saveSecret, saveValue } from '../services/settings.js';
 import { testKey } from '../services/aiText.js';
@@ -211,7 +211,27 @@ router.put('/centres/:id/whatsapp', route(async (req, res) => {
   const id = intId(req.params.id, 'centre');
   await centreRow(id);
   const b = req.body;
-  res.json({ whatsapp: await connectCentre({ centreId: id, number: b.number, phoneNumberId: b.phoneNumberId, accessToken: b.accessToken, wabaId: b.wabaId, adminId: req.user.admin_id }) });
+  const whatsapp = await connectCentre({ centreId: id, number: b.number, phoneNumberId: b.phoneNumberId, accessToken: b.accessToken, wabaId: b.wabaId, adminId: req.user.admin_id });
+  // With the WABA ID, create any missing message templates straight away.
+  let templates = null;
+  if (whatsapp.waba_id) {
+    try { templates = await createTemplates(id); } catch (err) { templates = { error: err.message }; }
+  }
+  res.json({ whatsapp, templates });
+}));
+
+// GET /api/admin/centres/:id/whatsapp/templates — each template's status in Meta.
+router.get('/centres/:id/whatsapp/templates', route(async (req, res) => {
+  const id = intId(req.params.id, 'centre');
+  await centreRow(id);
+  res.json({ language: templateLang(), templates: await templateStatus(id) });
+}));
+
+// POST /api/admin/centres/:id/whatsapp/templates — create the missing ones in Meta.
+router.post('/centres/:id/whatsapp/templates', route(async (req, res) => {
+  const id = intId(req.params.id, 'centre');
+  await centreRow(id);
+  res.json({ language: templateLang(), templates: await createTemplates(id) });
 }));
 
 router.delete('/centres/:id/whatsapp', route(async (req, res) => {
