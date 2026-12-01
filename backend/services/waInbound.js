@@ -49,12 +49,13 @@ async function teacherCommand(centre, user, text) {
 
   if (cmd === 'TESTS') {
     const { rows } = await pool.query(
-      `SELECT t.id, t.title, t.status, b.name AS batch,
+      `SELECT t.id, t.title, t.status, t.section, b.name AS batch,
               (SELECT count(*)::int FROM attempts a WHERE a.test_id = t.id AND a.submitted_at IS NOT NULL) AS done,
-              (SELECT count(*)::int FROM batch_students bs JOIN students s ON s.id = bs.student_id WHERE bs.batch_id = t.batch_id AND s.active) AS total
+              (SELECT count(*)::int FROM batch_students bs JOIN students s ON s.id = bs.student_id
+                WHERE bs.batch_id = t.batch_id AND s.active AND (t.section IS NULL OR bs.section = t.section)) AS total
          FROM tests t JOIN batches b ON b.id = t.batch_id WHERE t.centre_id = $1 ORDER BY t.created_at DESC LIMIT 8`, [c]);
     if (!rows.length) return 'No tests yet. Make one in the Waynur Competitive panel.';
-    return `Latest tests:\n${rows.map((t) => `#${t.id} ${t.title} (${t.batch}) ${t.status}, ${t.done}/${t.total} done`).join('\n')}\n\nReply REPORT <number> for results.`;
+    return `Latest tests:\n${rows.map((t) => `#${t.id} ${t.title} (${t.batch}${t.section ? ` · ${t.section}` : ''}) ${t.status}, ${t.done}/${t.total} done`).join('\n')}\n\nReply REPORT <number> for results.`;
   }
   if (cmd === 'REPORT') {
     const test = await pickTest();
@@ -89,7 +90,7 @@ async function teacherCommand(centre, user, text) {
 async function studentReply(centre, student) {
   const c = centre.centre_id;
   const { rows: tests } = await pool.query(
-    `SELECT t.id, t.title FROM tests t JOIN batch_students bs ON bs.batch_id = t.batch_id AND bs.student_id = $1
+    `SELECT t.id, t.title FROM tests t JOIN batch_students bs ON bs.batch_id = t.batch_id AND bs.student_id = $1 AND (t.section IS NULL OR bs.section = t.section)
        LEFT JOIN attempts a ON a.test_id = t.id AND a.student_id = $1
       WHERE t.centre_id = $2 AND t.mode = 'online' AND t.status = 'published' AND a.submitted_at IS NULL
       ORDER BY t.created_at DESC LIMIT 5`, [student.id, c]);

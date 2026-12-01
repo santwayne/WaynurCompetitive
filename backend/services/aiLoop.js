@@ -8,7 +8,7 @@ import { aiConfigured, askJSON } from './aiText.js';
 const DAILY_LIMIT = Number(process.env.AI_DAILY_LIMIT_PER_CENTRE) || 300;
 
 async function takeQuota(centreId, feature) {
-  if (!aiConfigured()) return false;
+  if (!(await aiConfigured())) return false;
   const { rows } = await pool.query(
     `SELECT count(*)::int AS n FROM ai_usage WHERE centre_id = $1 AND created_at > now() - interval '1 day'`, [centreId]
   );

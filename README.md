@@ -10,10 +10,12 @@ It runs the **Waynur Loop** on every class:
 4. **Intervene**: a next-class re-teach list, plus a 5-question practice set for each weak student, with hints from the centre's own notes. Practice links go out on WhatsApp.
 5. **Verify**: a one-click parallel re-test on fresh questions, compared only for the students who took both tests.
 
-Marking follows the exam pattern of the batch, e.g. SSC CGL +2 / −0.5 and RRB NTPC +1 / −0.33. Shared patterns are seeded; a centre can add its own.
+Marking follows the exam pattern of the batch, e.g. SSC CGL +2 / −0.5 and RRB NTPC +1 / −0.33. Shared patterns are seeded and kept by the Waynur team; each centre can add, edit and delete its own on the **Exam patterns** page (owner / academic head), or copy a shared one and change its marking.
+
+A batch can have **sections** (e.g. Morning / Evening, A / B). Each student sits in at most one section of a batch, and a test is for the whole batch or for one section only: only that section gets the WhatsApp link, sees the test, and counts in its diagnosis.
 
 ## Stack
-- **backend/**: Node 20 + Express (ESM), Postgres, JWT, with optional Anthropic API calls for hints and wording. If there is no key, the app falls back to plain templates. AI calls are capped per centre per day.
+- **backend/**: Node 20 + Express (ESM), Postgres, JWT, with optional Claude API calls for hints and wording. The Claude API key and model are set in the Super Admin panel (**Claude AI**, stored encrypted), falling back to `ANTHROPIC_API_KEY` / `AI_AUTOMATION_MODEL` on the server. If there is no key, the app falls back to plain templates. AI calls are capped per centre per day.
 - **frontend/**: React 18 + Vite + Tailwind, with the same look as Waynur. The student screens are made for phones.
 
 A single database serves many centres. Every query is scoped by the `centre_id` in the signed-in token, never by a value from the request.
@@ -24,7 +26,7 @@ Each centre sends from its own WhatsApp Business number, connected by the Waynur
 | Who | Gets on WhatsApp | Can send |
 |---|---|---|
 | Student | a link that opens each new test, and their practice set (links log them in, 72 h) | any message → their open tests and practice; login code (`wc_login_otp`) |
-| Parent | score and weak topics after every test | `REPORT` → latest results |
+| Parent | a welcome when the centre adds the student with a parent number (`wc_parent_welcome`), then score and weak topics after every test | `REPORT` → latest results |
 | Teacher (number saved under Team) | summary + re-teach list when the next-class plan is made | `TESTS`, `REPORT 12`, `PLAN 12`, `PUBLISH 12`, `RETEST 12` |
 
 Every message is logged (`whatsapp_messages`) and sent at most once per person. Without a connection, messages are logged as *skipped*. Templates to create in Meta are in `backend/services/waTemplates.js` and on the Super Admin → WhatsApp set-up page. Webhook: `https://<domain>/api/whatsapp/webhook` (needs `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`).
@@ -44,7 +46,7 @@ A suspended centre, or one whose plan has ended, cannot log in (staff or student
 | Owner | everything, and only the owner adds staff and changes staff WhatsApp numbers |
 | Academic head | batches, approving and merging questions/topics, tests (not staff) |
 | Teacher | batches, tests, diagnosis, next-class plan; questions they add stay drafts until approved |
-| Student | logs in at `/s/<centre code>` (a random 6-character code, shown on the Batches page) with mobile number (password = mobile number until changed); takes tests, sees results, does practice |
+| Student | logs in at `/s/<centre code>` (a random 6-character code, shown on the Batches page) with mobile number and password (the mobile number, unless the centre set one when adding the student or later under Edit; the student can change it); takes tests, sees results, does practice |
 
 Staff whose password was set by someone else (the owner, or the Super Admin) must choose their own on first login. Teachers see colleagues' names and roles, not their emails and numbers.
 

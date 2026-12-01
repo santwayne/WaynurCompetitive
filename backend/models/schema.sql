@@ -284,3 +284,22 @@ INSERT INTO exam_patterns (centre_id, code, name, version, duration_min, marks_c
   (NULL, 'RRB-GROUP-D', 'RRB Group D CBT', '2025', 90, 1, 0.33,
    '[{"subject":"General Science","questions":25},{"subject":"Mathematics","questions":25},{"subject":"General Intelligence & Reasoning","questions":30},{"subject":"General Awareness & Current Affairs","questions":20}]')
 ON CONFLICT (COALESCE(centre_id, 0), code, version) DO NOTHING;
+
+-- ── Centre feedback (Dec 2026) ─────────────────────────────────────────────
+-- Sections inside a batch (e.g. "Morning", "Evening", "A", "B"). A student
+-- sits in at most one section of a batch; a test is for the whole batch
+-- (section NULL) or for one section only.
+ALTER TABLE batches ADD COLUMN IF NOT EXISTS sections TEXT[] NOT NULL DEFAULT '{}';
+ALTER TABLE batch_students ADD COLUMN IF NOT EXISTS section TEXT;
+ALTER TABLE tests ADD COLUMN IF NOT EXISTS section TEXT;
+
+-- Platform settings the Super Admin sets from the panel (e.g. the Claude API
+-- key). Secrets are stored encrypted (services/secretBox.js) and never returned.
+CREATE TABLE IF NOT EXISTS platform_settings (
+  key         TEXT PRIMARY KEY,
+  value_enc   TEXT,           -- encrypted secret, or NULL
+  value       TEXT,           -- plain, non-secret value
+  hint        TEXT,           -- e.g. "sk-a…9xQz" so the admin can recognise it
+  updated_by  INT REFERENCES super_admins(id) ON DELETE SET NULL,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);

@@ -7,7 +7,7 @@ export default function NewTest() {
   const { id } = useParams();
   const nav = useNavigate();
   const [data, error] = useApi(() => Promise.all([api(`/centre/batches/${id}`), api('/syllabus/topics')]), [id]);
-  const [f, setF] = useState({ title: '', kind: 'exit_ticket', mode: 'online', durationMin: '' });
+  const [f, setF] = useState({ title: '', kind: 'exit_ticket', mode: 'online', durationMin: '', section: '' });
   const [counts, setCounts] = useState({});
   const [err, setErr] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -18,13 +18,15 @@ export default function NewTest() {
     if (!picks.length) { setErr('Pick at least one topic and how many questions from it.'); return; }
     setBusy(true);
     try {
-      const r = await api('/tests', { method: 'POST', body: { batchId: Number(id), ...f, durationMin: f.durationMin || undefined, picks } });
+      const r = await api('/tests', { method: 'POST', body: { batchId: Number(id), ...f, durationMin: f.durationMin || undefined, section: f.section || null, picks } });
       nav(`/tests/${r.test.id}`);
     } catch (x) { setErr(x.message); setBusy(false); }
   }
   if (error) return <ErrorNote error={error} />;
   if (!data) return <Loading />;
-  const [{ batch }, { topics }] = data;
+  const [{ batch, students }, { topics }] = data;
+  const sections = batch.sections || [];
+  const inSection = (x) => students.filter((s) => s.active && s.section === x).length;
   const total = Object.values(counts).reduce((a, n) => a + (Number(n) || 0), 0);
   return (
     <form onSubmit={create} className="space-y-6">
@@ -40,6 +42,13 @@ export default function NewTest() {
           <select id="m" className="input" value={f.mode} onChange={(e) => setF({ ...f, mode: e.target.value })}>
             <option value="online">Online (phone or computer)</option><option value="paper">On paper (you enter the answers)</option>
           </select></div>
+        {sections.length > 0 && (
+          <div className="sm:col-span-2"><label className="label" htmlFor="sec">Who takes it</label>
+            <select id="sec" className="input" value={f.section} onChange={(e) => setF({ ...f, section: e.target.value })}>
+              <option value="">Whole batch ({students.filter((s) => s.active).length} students)</option>
+              {sections.map((x) => <option key={x} value={x}>Section {x} only ({inSection(x)} students)</option>)}
+            </select></div>
+        )}
         <div><label className="label" htmlFor="d">Minutes (blank = default)</label><input id="d" className="input" type="number" min="1" value={f.durationMin} onChange={(e) => setF({ ...f, durationMin: e.target.value })} placeholder={f.kind === 'exit_ticket' ? '10' : 'from exam pattern'} /></div>
         <p className="self-end text-sm text-ink-soft">Marks and negative marking come from the batch's exam pattern.</p>
       </div>

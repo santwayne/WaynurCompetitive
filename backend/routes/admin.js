@@ -7,6 +7,8 @@ import { requireAuth, requireSuperAdmin } from '../middleware/auth.js';
 import { bad, intId, normalizePhone, notFound, route, text } from '../services/util.js';
 import { connectCentre, connectionInfo, disconnectCentre, sendLogged } from '../services/whatsapp.js';
 import { TEMPLATES, templateLang } from '../services/waTemplates.js';
+import { anthropicKey, anthropicModel, DEFAULT_MODEL, removeSetting, saveSecret, saveValue } from '../services/settings.js';
+import { testKey } from '../services/aiText.js';
 
 // Super Admin = the Waynur team. Manages every centre: plans, limits,
 // suspend/renew, WhatsApp connection, usage, and the shared exam patterns.
@@ -285,6 +287,54 @@ router.patch('/exam-patterns/:id', route(async (req, res) => {
     'UPDATE exam_patterns SET name = $1, duration_min = $2, marks_correct = $3, marks_wrong = $4, sections = $5 WHERE id = $6 RETURNING *',
     [b.name !== undefined ? text(b.name, 'Name', { max: 120 }) : cur.name, f.duration, f.correct, f.wrong, JSON.stringify(f.sections), id]);
   res.json({ pattern: rows[0] });
+}));
+
+// ── Claude AI (platform-wide) ────────────────────────────────────────────
+// One Claude API key for every centre on the AI plan. Stored encrypted; the
+// panel only ever sees a hint like "sk-a…9xQz". Without a key (here or in
+// ANTHROPIC_API_KEY) the app uses its plain templates.
+async function aiStatus() {
+  const k = await anthropicKey();
+  return { configured: Boolean(k.key), source: k.source, hint: k.hint, updated_at: k.updated_at, model: await anthropicModel(), default_model: DEFAULT_MODEL };
+}
+
+router.get('/settings/ai', route(async (req, res) => {
+  res.json(await aiStatus());
+}));
+
+// PUT /api/admin/settings/ai — { apiKey?, model? }. A key Claude rejects is not saved.
+router.put('/settings/ai', route(async (req, res) => {
+  const b = req.body;
+  let model = await anthropicModel();
+  if (b.model !== undefined && b.model !== null && String(b.model).trim()) {
+    model = String(b.model).trim();
+    if (!/^[a-z0-9][a-z0-9.\-]{2,80}$/i.test(model)) throw bad('Model name looks wrong, e.g. claude-sonnet-5-5');
+  }
+  let check = null;
+  if (b.apiKey !== undefined && String(b.apiKey).trim()) {
+    const key = String(b.apiKey).trim();
+    if (!/^sk-ant-[A-Za-z0-9_\-]{20,}$/.test(key)) throw bad('This does not look like a Claude API key (it starts with "sk-ant-")');
+    check = await testKey(key, model);
+    if (!check.ok && [401, 403, 404].includes(check.status)) throw bad(check.error);
+    await saveSecret('anthropic_api_key', key, req.user.admin_id);
+  } else if (!(await anthropicKey()).key) {
+    throw bad('Paste the Claude API key');
+  }
+  if (b.model !== undefined) await saveValue('anthropic_model', model, req.user.admin_id);
+  res.json({ ...(await aiStatus()), check });
+}));
+
+// POST /api/admin/settings/ai/test — one tiny call with the saved key.
+router.post('/settings/ai/test', route(async (req, res) => {
+  const k = await anthropicKey();
+  if (!k.key) throw bad('No Claude API key is saved');
+  res.json(await testKey(k.key, await anthropicModel()));
+}));
+
+// DELETE /api/admin/settings/ai — remove the key saved in the panel (ANTHROPIC_API_KEY on the server, if set, is used again).
+router.delete('/settings/ai', route(async (req, res) => {
+  await removeSetting('anthropic_api_key');
+  res.json(await aiStatus());
 }));
 
 export default router;

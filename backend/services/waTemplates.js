@@ -36,6 +36,13 @@ export const TEMPLATES = {
     example: ['Gill Academy', 'Percentages exit ticket', '28 of 30', 'Time & Work (41%)', '12'],
     sentTo: 'The teacher who made the test, when the next-class plan is created',
   },
+  parent_welcome: {
+    name: 'wc_parent_welcome',
+    category: 'UTILITY',
+    body: 'Hello {{1}}, {{2}} has been enrolled at {{3}} ({{4}}). You will get test results and topics to work on here on WhatsApp. Reply REPORT any time to see the latest results.',
+    example: ['Mr Gill', 'Aman Gill', 'Gill Academy', 'SSC CGL Morning'],
+    sentTo: "The student's parent, when the centre adds the student with a parent number (or adds/changes the parent number later)",
+  },
   otp: {
     name: 'wc_login_otp',
     category: 'AUTHENTICATION',

@@ -34,7 +34,7 @@ export async function notifyTestOpen(test) {
   const name = await centreName(test.centre_id);
   const { rows } = await pool.query(
     `SELECT s.id, s.name, s.phone FROM batch_students bs JOIN students s ON s.id = bs.student_id
-      WHERE bs.batch_id = $1 AND s.active ORDER BY s.id`, [test.batch_id]);
+      WHERE bs.batch_id = $1 AND s.active AND ($2::text IS NULL OR bs.section = $2) ORDER BY s.id`, [test.batch_id, test.section ?? null]);
   const results = [];
   for (const s of rows) {
     results.push(await sendLogged({
@@ -90,6 +90,29 @@ export async function notifyParents(test, studentIds = null) {
   return tally(results);
 }
 
+/**
+ * Onboarding confirmation → the parent, when a student is added with a parent
+ * number or the parent number is added/changed later. Sent once per parent
+ * number per student (whatsapp_messages unique index), so re-importing a CSV
+ * never messages a parent twice.
+ */
+export async function notifyParentWelcome(centreId, studentId, batchName = null) {
+  const { rows } = await pool.query(
+    'SELECT id, name, parent_name, parent_phone, active FROM students WHERE id = $1 AND centre_id = $2', [studentId, centreId]);
+  const s = rows[0];
+  if (!s?.parent_phone || !s.active) return tally(['no_number']);
+  let where = batchName;
+  if (!where) {
+    const b = await pool.query(
+      `SELECT b.name FROM batch_students bs JOIN batches b ON b.id = bs.batch_id WHERE bs.student_id = $1 AND b.active ORDER BY b.id LIMIT 1`, [s.id]);
+    where = b.rows[0]?.name || 'the coaching';
+  }
+  return tally([await sendLogged({
+    centreId, phone: s.parent_phone, kind: 'parent_welcome', refType: 'student', refId: s.id,
+    template: 'parent_welcome', params: [s.parent_name || 'Parent', s.name, await centreName(centreId), where],
+  })]);
+}
+
 /** The next-class plan → the teacher who made the test. */
 export async function notifyTeacher(test) {
   const { rows } = await pool.query('SELECT u.name, u.phone FROM users u WHERE u.id = $1 AND u.active', [test.created_by]);
@@ -98,7 +121,8 @@ export async function notifyTeacher(test) {
   const name = await centreName(test.centre_id);
   const sub = (await pool.query(
     `SELECT (SELECT count(*)::int FROM attempts WHERE test_id = $1 AND submitted_at IS NOT NULL) AS done,
-            (SELECT count(*)::int FROM batch_students bs JOIN students s ON s.id = bs.student_id WHERE bs.batch_id = $2 AND s.active) AS total`, [test.id, test.batch_id])).rows[0];
+            (SELECT count(*)::int FROM batch_students bs JOIN students s ON s.id = bs.student_id
+              WHERE bs.batch_id = $2 AND s.active AND ($3::text IS NULL OR bs.section = $3)) AS total`, [test.id, test.batch_id, test.section ?? null])).rows[0];
   const { rows: re } = await pool.query(
     `SELECT t.name, i.accuracy FROM interventions i JOIN topics t ON t.id = i.topic_id
       WHERE i.test_id = $1 AND i.kind = 'reteach' ORDER BY i.accuracy NULLS LAST`, [test.id]);

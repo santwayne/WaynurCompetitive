@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import pool from '../config/db.js';
 import { requireAuth, requireLead, requireOwner, requireStaff } from '../middleware/auth.js';
 import { bad, intId, normalizePhone, notFound, parseCsv, route, text } from '../services/util.js';
+import { dispatch, notifyParentWelcome } from '../services/notify.js';
 
 // Centre set-up: staff, batches, students. Every query is scoped by
 // req.user.centre_id from the token.
@@ -63,7 +64,7 @@ router.patch('/staff/:id', requireOwner, route(async (req, res) => {
 // ── Batches ──────────────────────────────────────────────────────────────
 router.get('/batches', route(async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT b.id, b.name, b.active, b.exam_pattern_id, p.name AS exam_pattern,
+    `SELECT b.id, b.name, b.active, b.exam_pattern_id, b.sections, p.name AS exam_pattern,
             (SELECT count(*)::int FROM batch_students bs JOIN students s ON s.id = bs.student_id WHERE bs.batch_id = b.id AND s.active) AS students,
             (SELECT count(*)::int FROM tests t WHERE t.batch_id = b.id) AS tests
        FROM batches b LEFT JOIN exam_patterns p ON p.id = b.exam_pattern_id
@@ -81,12 +82,28 @@ async function patternVisible(centreId, patternId) {
   return id;
 }
 
+// Section names for a batch: trimmed, no duplicates (ignoring case), at most 20.
+function cleanSections(list) {
+  if (list === undefined || list === null) return [];
+  if (!Array.isArray(list)) throw bad('Sections must be a list');
+  const out = [];
+  for (const raw of list) {
+    const name = text(String(raw ?? ''), 'Section name', { max: 40, required: false });
+    if (!name) continue;
+    if (out.some((x) => x.toLowerCase() === name.toLowerCase())) throw bad(`Section "${name}" is listed twice`);
+    out.push(name);
+  }
+  if (out.length > 20) throw bad('Up to 20 sections per batch');
+  return out;
+}
+
 router.post('/batches', requireLead, route(async (req, res) => {
   const name = text(req.body.name, 'Batch name', { max: 120 });
   const patternId = await patternVisible(req.user.centre_id, req.body.examPatternId ?? null);
+  const sections = cleanSections(req.body.sections);
   try {
     const { rows } = await pool.query(
-      'INSERT INTO batches (centre_id, name, exam_pattern_id) VALUES ($1,$2,$3) RETURNING *', [req.user.centre_id, name, patternId]
+      'INSERT INTO batches (centre_id, name, exam_pattern_id, sections) VALUES ($1,$2,$3,$4) RETURNING *', [req.user.centre_id, name, patternId, sections]
     );
     res.status(201).json({ batch: rows[0] });
   } catch (err) {
@@ -101,16 +118,25 @@ async function ownBatch(centreId, batchId) {
   return rows[0];
 }
 
-// PATCH /api/centre/batches/:id — { name?, examPatternId?, active? }. Tests
-// already made keep the marks they were made with.
+// PATCH /api/centre/batches/:id — { name?, examPatternId?, active?, sections? }.
+// Tests already made keep the marks they were made with. A section that a
+// test was made for cannot be removed (the test would lose its students);
+// students in a removed section go back to "no section".
 router.patch('/batches/:id', requireLead, route(async (req, res) => {
   const batch = await ownBatch(req.user.centre_id, req.params.id);
   const b = req.body;
   const patternId = b.examPatternId !== undefined ? await patternVisible(req.user.centre_id, b.examPatternId || null) : batch.exam_pattern_id;
+  const sections = b.sections !== undefined ? cleanSections(b.sections) : batch.sections;
+  const removed = (batch.sections || []).filter((x) => !sections.includes(x));
+  if (removed.length) {
+    const used = await pool.query('SELECT DISTINCT section FROM tests WHERE batch_id = $1 AND section = ANY($2::text[])', [batch.id, removed]);
+    if (used.rowCount) throw bad(`Section "${used.rows[0].section}" has tests, so it cannot be removed`);
+  }
   try {
-    const { rows } = await pool.query('UPDATE batches SET name = $1, exam_pattern_id = $2, active = $3 WHERE id = $4 RETURNING *',
+    const { rows } = await pool.query('UPDATE batches SET name = $1, exam_pattern_id = $2, active = $3, sections = $5 WHERE id = $4 RETURNING *',
       [b.name !== undefined ? text(b.name, 'Batch name', { max: 120 }) : batch.name, patternId,
-        typeof b.active === 'boolean' ? b.active : batch.active, batch.id]);
+        typeof b.active === 'boolean' ? b.active : batch.active, batch.id, sections]);
+    if (removed.length) await pool.query('UPDATE batch_students SET section = NULL WHERE batch_id = $1 AND section = ANY($2::text[])', [batch.id, removed]);
     res.json({ batch: rows[0] });
   } catch (err) {
     if (err.code === '23505') throw bad('A batch with that name already exists');
@@ -122,10 +148,10 @@ router.get('/batches/:id', route(async (req, res) => {
   const batch = await ownBatch(req.user.centre_id, req.params.id);
   const [students, tests] = await Promise.all([
     pool.query(
-      `SELECT s.id, s.name, s.phone, s.roll_no, s.parent_name, s.parent_phone, s.active FROM batch_students bs JOIN students s ON s.id = bs.student_id
+      `SELECT s.id, s.name, s.phone, s.roll_no, s.parent_name, s.parent_phone, s.active, bs.section FROM batch_students bs JOIN students s ON s.id = bs.student_id
         WHERE bs.batch_id = $1 ORDER BY s.active DESC, s.name`, [batch.id]),
     pool.query(
-      `SELECT t.id, t.title, t.kind, t.mode, t.status, t.created_at, t.parent_test_id,
+      `SELECT t.id, t.title, t.kind, t.mode, t.status, t.created_at, t.parent_test_id, t.section,
               (SELECT count(*)::int FROM attempts a WHERE a.test_id = t.id AND a.submitted_at IS NOT NULL) AS submitted,
               (SELECT count(*)::int FROM test_questions q WHERE q.test_id = t.id) AS questions
          FROM tests t WHERE t.batch_id = $1 ORDER BY t.created_at DESC`, [batch.id]),
@@ -145,7 +171,10 @@ async function checkStudentLimit(db, centreId) {
 }
 
 // Creates (or finds by phone) a student and optionally adds them to a batch.
-async function upsertStudent(client, centreId, { name, phone, roll_no, password, parent_phone, parent_name }, batchId) {
+// Returns { id, created, parentChanged }: parentChanged = a parent number was
+// saved that the student did not have before (the parent gets a welcome).
+async function upsertStudent(client, centreId, { name, phone, roll_no, password, parent_phone, parent_name, section }, batch) {
+  const batchId = batch?.id;
   const p = normalizePhone(phone);
   if (!p) throw bad(`"${phone}" is not a valid 10-digit mobile number`);
   const nm = text(name, 'Student name', { max: 120 });
@@ -155,9 +184,19 @@ async function upsertStudent(client, centreId, { name, phone, roll_no, password,
     if (!parent) throw bad(`Parent number "${parent_phone}" is not a valid 10-digit mobile number`);
   }
   const pName = parent_name ? text(parent_name, 'Parent name', { max: 120, required: false }) : null;
-  const existing = await client.query('SELECT id, active FROM students WHERE centre_id = $1 AND phone = $2', [centreId, p]);
+  let sec = null;
+  if (section !== undefined && section !== null && String(section).trim()) {
+    if (!batch) throw bad('Pick a batch for the section');
+    sec = (batch.sections || []).find((x) => x.toLowerCase() === String(section).trim().toLowerCase());
+    if (!sec) throw bad(`Batch "${batch.name}" has no section "${String(section).trim()}"`);
+  }
+  if (password !== undefined && password !== null && String(password) !== '' && String(password).length < 6) {
+    throw bad('Student password must be at least 6 characters');
+  }
+  const existing = await client.query('SELECT id, active, parent_phone FROM students WHERE centre_id = $1 AND phone = $2', [centreId, p]);
   let id = existing.rows[0]?.id;
   let created = false;
+  let parentChanged = false;
   if (id && !existing.rows[0].active) {
     // Adding a student who had left brings them back (counts in the limit again).
     await checkStudentLimit(client, centreId);
@@ -173,17 +212,24 @@ async function upsertStudent(client, centreId, { name, phone, roll_no, password,
     );
     id = r.rows[0].id;
     created = true;
+    parentChanged = Boolean(parent);
   } else if (parent) {
+    parentChanged = parent !== existing.rows[0].parent_phone;
     await client.query('UPDATE students SET parent_phone = $1, parent_name = COALESCE($2, parent_name) WHERE id = $3', [parent, pName, id]);
   }
-  if (batchId) await client.query('INSERT INTO batch_students (batch_id, student_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [batchId, id]);
-  return { id, created };
+  if (batchId) {
+    await client.query(
+      `INSERT INTO batch_students (batch_id, student_id, section) VALUES ($1,$2,$3)
+       ON CONFLICT (batch_id, student_id) DO UPDATE SET section = COALESCE(EXCLUDED.section, batch_students.section)`, [batchId, id, sec]);
+  }
+  return { id, created, parentChanged };
 }
 
 router.post('/students', route(async (req, res) => {
   const batch = req.body.batchId ? await ownBatch(req.user.centre_id, req.body.batchId) : null;
-  const r = await upsertStudent(pool, req.user.centre_id, req.body, batch?.id);
-  res.status(r.created ? 201 : 200).json({ student_id: r.id, created: r.created });
+  const r = await upsertStudent(pool, req.user.centre_id, req.body, batch);
+  if (r.parentChanged) await dispatch(() => notifyParentWelcome(req.user.centre_id, r.id, batch?.name), 'parent_welcome');
+  res.status(r.created ? 201 : 200).json({ student_id: r.id, created: r.created, parent_welcome: r.parentChanged });
 }));
 
 // POST /api/centre/batches/:id/students/import — { csv: "name,phone,roll_no\n…" }
@@ -195,12 +241,14 @@ router.post('/batches/:id/students/import', route(async (req, res) => {
   if (rows.length > 2000) throw bad('Up to 2000 students per file');
   const client = await pool.connect();
   let created = 0;
+  const welcome = [];
   try {
     await client.query('BEGIN');
     for (const [i, row] of rows.entries()) {
       try {
-        const r = await upsertStudent(client, req.user.centre_id, row, batch.id);
+        const r = await upsertStudent(client, req.user.centre_id, row, batch);
         if (r.created) created += 1;
+        if (r.parentChanged) welcome.push(r.id);
       } catch (err) {
         throw bad(`Row ${i + 2} of the file: ${err.message}. No students were added. Fix this row and import the whole file again.`);
       }
@@ -212,10 +260,16 @@ router.post('/batches/:id/students/import', route(async (req, res) => {
   } finally {
     client.release();
   }
-  res.json({ rows: rows.length, created, added_to_batch: rows.length });
+  // Only after the file is saved: parents of the imported students get the welcome.
+  if (welcome.length) {
+    await dispatch(async () => { for (const sid of welcome) await notifyParentWelcome(req.user.centre_id, sid, batch.name); }, 'parent_welcome');
+  }
+  res.json({ rows: rows.length, created, added_to_batch: rows.length, parent_welcome: welcome.length });
 }));
 
-// PATCH /api/centre/students/:id — { name?, phone?, roll_no?, parent_phone?, parent_name?, active? }
+// PATCH /api/centre/students/:id — { name?, phone?, roll_no?, parent_phone?, parent_name?, active?, password? }
+// password: the centre sets a new password for the student (at least 6
+// characters). Students can also log in with a WhatsApp code.
 // active: false = "left the coaching": the student can no longer log in and
 // no longer counts in the plan's limit; their old results stay.
 router.patch('/students/:id', route(async (req, res) => {
@@ -237,7 +291,11 @@ router.patch('/students/:id', route(async (req, res) => {
   if (active && !cur.active) await checkStudentLimit(pool, req.user.centre_id);
   // A password that was still the old mobile number follows the new number.
   let hash = cur.password_hash;
-  if (phone !== cur.phone && await bcrypt.compare(cur.phone, cur.password_hash)) hash = await bcrypt.hash(phone, 10);
+  if (b.password !== undefined && b.password !== null && String(b.password) !== '') {
+    if (typeof b.password !== 'string' || b.password.length < 6) throw bad('Student password must be at least 6 characters');
+    if (b.password.length > 100) throw bad('Password is too long');
+    hash = await bcrypt.hash(b.password, 10);
+  } else if (phone !== cur.phone && await bcrypt.compare(cur.phone, cur.password_hash)) hash = await bcrypt.hash(phone, 10);
   try {
     const { rows } = await pool.query(
       `UPDATE students SET name = $1, phone = $2, roll_no = $3, parent_phone = $4, parent_name = $5, active = $6, password_hash = $8 WHERE id = $7
@@ -247,7 +305,8 @@ router.patch('/students/:id', route(async (req, res) => {
         b.parent_name !== undefined ? text(b.parent_name, 'Parent name', { max: 120, required: false }) : cur.parent_name,
         active, id, hash]
     );
-    res.json({ student: rows[0] });
+    if (parent && parent !== cur.parent_phone) await dispatch(() => notifyParentWelcome(req.user.centre_id, id), 'parent_welcome');
+    res.json({ student: rows[0], password_changed: hash !== cur.password_hash && b.password !== undefined && String(b.password ?? '') !== '' });
   } catch (err) {
     if (err.code === '23505') throw bad('Another student in your centre already has this mobile number');
     throw err;
@@ -284,6 +343,20 @@ router.get('/whatsapp', route(async (req, res) => {
     `SELECT kind, phone, body, status, error, created_at, direction FROM whatsapp_messages WHERE centre_id = $1 ORDER BY id DESC LIMIT 50`,
     [req.user.centre_id]);
   res.json({ connected: c.rowCount > 0, number: c.rows[0]?.display_number || null, name: c.rows[0]?.verified_name || null, messages: m.rows });
+}));
+
+// PUT /api/centre/batches/:id/students/:studentId/section — { section: "A" | null }
+router.put('/batches/:id/students/:studentId/section', route(async (req, res) => {
+  const batch = await ownBatch(req.user.centre_id, req.params.id);
+  const sid = intId(req.params.studentId, 'student');
+  let sec = null;
+  if (req.body.section !== undefined && req.body.section !== null && String(req.body.section).trim()) {
+    sec = (batch.sections || []).find((x) => x.toLowerCase() === String(req.body.section).trim().toLowerCase());
+    if (!sec) throw bad(`Batch "${batch.name}" has no section "${String(req.body.section).trim()}"`);
+  }
+  const r = await pool.query('UPDATE batch_students SET section = $1 WHERE batch_id = $2 AND student_id = $3', [sec, batch.id, sid]);
+  if (!r.rowCount) throw notFound('Student is not in this batch');
+  res.json({ ok: true, section: sec });
 }));
 
 router.delete('/batches/:id/students/:studentId', route(async (req, res) => {

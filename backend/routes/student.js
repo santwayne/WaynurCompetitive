@@ -18,7 +18,7 @@ router.get('/tests', route(async (req, res) => {
             (SELECT count(*)::int FROM test_questions q WHERE q.test_id = t.id) AS questions,
             a.started_at, a.submitted_at, a.score
        FROM tests t JOIN batches b ON b.id = t.batch_id
-       JOIN batch_students bs ON bs.batch_id = t.batch_id AND bs.student_id = $1
+       JOIN batch_students bs ON bs.batch_id = t.batch_id AND bs.student_id = $1 AND (t.section IS NULL OR bs.section = t.section)
        LEFT JOIN attempts a ON a.test_id = t.id AND a.student_id = $1
       WHERE t.centre_id = $2 AND t.mode = 'online' AND (t.status = 'published' OR a.submitted_at IS NOT NULL)
       ORDER BY t.created_at DESC`,
@@ -29,7 +29,7 @@ router.get('/tests', route(async (req, res) => {
 
 async function myTest(req, testId) {
   const { rows } = await pool.query(
-    `SELECT t.* FROM tests t JOIN batch_students bs ON bs.batch_id = t.batch_id AND bs.student_id = $1
+    `SELECT t.* FROM tests t JOIN batch_students bs ON bs.batch_id = t.batch_id AND bs.student_id = $1 AND (t.section IS NULL OR bs.section = t.section)
       WHERE t.id = $2 AND t.centre_id = $3 AND t.mode = 'online'`,
     [req.user.student_id, intId(testId, 'test'), req.user.centre_id]
   );

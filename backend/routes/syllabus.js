@@ -10,37 +10,80 @@ router.use(requireAuth, requireStaff);
 // ── Exam patterns ────────────────────────────────────────────────────────
 router.get('/exam-patterns', route(async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT id, code, name, version, duration_min, marks_correct, marks_wrong, sections, centre_id IS NULL AS shared
-       FROM exam_patterns WHERE centre_id IS NULL OR centre_id = $1 ORDER BY centre_id NULLS FIRST, name, version DESC`,
+    `SELECT p.id, p.code, p.name, p.version, p.duration_min, p.marks_correct, p.marks_wrong, p.sections, p.centre_id IS NULL AS shared,
+            (SELECT count(*)::int FROM batches b WHERE b.exam_pattern_id = p.id AND b.centre_id = $1) AS batches
+       FROM exam_patterns p WHERE p.centre_id IS NULL OR p.centre_id = $1 ORDER BY p.centre_id NULLS FIRST, p.name, p.version DESC`,
     [req.user.centre_id]
   );
   res.json({ patterns: rows });
 }));
 
-router.post('/exam-patterns', requireLead, route(async (req, res) => {
-  const b = req.body;
+// A centre's own exam patterns (shared ones are managed by the Waynur team
+// in the Super Admin panel). Owner / academic head only.
+function patternFields(b, { partial = false, cur = null } = {}) {
   const num = (v, what, min) => {
     const n = Number(v);
     if (!Number.isFinite(n) || n < min) throw bad(`${what} must be ${min} or more`);
     return n;
   };
-  const sections = Array.isArray(b.sections) ? b.sections.map((s) => ({
-    subject: text(s.subject, 'Section subject', { max: 80 }),
-    questions: num(s.questions, 'Section questions', 1),
-  })) : [];
+  const pick = (key, fn, fallback) => (partial && b[key] === undefined ? fallback : fn(b[key]));
+  const sections = pick('sections', (v) => {
+    if (v === undefined || v === null) return [];
+    if (!Array.isArray(v)) throw bad('Sections must be a list');
+    if (v.length > 20) throw bad('Up to 20 sections');
+    return v.map((x) => ({ subject: text(x.subject, 'Section subject', { max: 80 }), questions: num(x.questions, 'Section questions', 1) }));
+  }, cur?.sections);
+  return {
+    name: pick('name', (v) => text(v, 'Name', { max: 120 }), cur?.name),
+    duration_min: pick('durationMin', (v) => Math.round(num(v, 'Duration', 1)), cur?.duration_min),
+    marks_correct: pick('marksCorrect', (v) => num(v, 'Marks per correct answer', 0.25), cur?.marks_correct),
+    marks_wrong: pick('marksWrong', (v) => num(v ?? 0, 'Negative marks', 0), cur?.marks_wrong),
+    sections,
+  };
+}
+
+router.post('/exam-patterns', requireLead, route(async (req, res) => {
+  const b = req.body;
+  const f = patternFields(b);
   try {
     const { rows } = await pool.query(
       `INSERT INTO exam_patterns (centre_id, code, name, version, duration_min, marks_correct, marks_wrong, sections)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-      [req.user.centre_id, text(b.code, 'Code', { max: 40 }).toUpperCase(), text(b.name, 'Name', { max: 120 }),
-        text(b.version, 'Version', { max: 20 }), num(b.durationMin, 'Duration', 1), num(b.marksCorrect, 'Marks per correct answer', 0.25),
-        num(b.marksWrong ?? 0, 'Negative marks', 0), JSON.stringify(sections)]
+      [req.user.centre_id, text(b.code, 'Code', { max: 40 }).toUpperCase(), f.name,
+        text(b.version, 'Version', { max: 20 }), f.duration_min, f.marks_correct, f.marks_wrong, JSON.stringify(f.sections)]
     );
     res.status(201).json({ pattern: rows[0] });
   } catch (err) {
     if (err.code === '23505') throw bad('That exam code and version already exist');
     throw err;
   }
+}));
+
+async function ownPattern(centreId, id) {
+  const p = (await pool.query('SELECT * FROM exam_patterns WHERE id = $1', [intId(id, 'exam pattern')])).rows[0];
+  if (!p || (p.centre_id !== null && p.centre_id !== centreId)) throw notFound('Exam pattern not found');
+  if (p.centre_id === null) throw bad('Shared patterns are kept up to date by Waynur. Make your own copy to change the marking.');
+  return p;
+}
+
+// PATCH /api/syllabus/exam-patterns/:id — { name?, durationMin?, marksCorrect?, marksWrong?, sections? }
+// Only new tests use the new marking; tests already made keep theirs.
+router.patch('/exam-patterns/:id', requireLead, route(async (req, res) => {
+  const cur = await ownPattern(req.user.centre_id, req.params.id);
+  const f = patternFields(req.body, { partial: true, cur });
+  const { rows } = await pool.query(
+    'UPDATE exam_patterns SET name = $1, duration_min = $2, marks_correct = $3, marks_wrong = $4, sections = $5 WHERE id = $6 RETURNING *',
+    [f.name, f.duration_min, f.marks_correct, f.marks_wrong, JSON.stringify(f.sections), cur.id]);
+  res.json({ pattern: rows[0] });
+}));
+
+// DELETE /api/syllabus/exam-patterns/:id — only if no batch uses it.
+router.delete('/exam-patterns/:id', requireLead, route(async (req, res) => {
+  const cur = await ownPattern(req.user.centre_id, req.params.id);
+  const used = await pool.query('SELECT name FROM batches WHERE exam_pattern_id = $1 ORDER BY name LIMIT 3', [cur.id]);
+  if (used.rowCount) throw bad(`Batch "${used.rows[0].name}" uses this pattern. Pick another pattern for it first.`);
+  await pool.query('DELETE FROM exam_patterns WHERE id = $1', [cur.id]);
+  res.json({ ok: true });
 }));
 
 // ── Topics ───────────────────────────────────────────────────────────────

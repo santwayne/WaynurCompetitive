@@ -43,6 +43,12 @@ router.post('/', route(async (req, res) => {
     throw bad('Pick topics or questions for the test');
   }
   if (questionIds.length > 200) throw bad('Up to 200 questions per test');
+  // Optional: a test for one section of the batch only (null = whole batch).
+  let section = null;
+  if (b.section !== undefined && b.section !== null && String(b.section).trim()) {
+    section = (batch.sections || []).find((x) => x.toLowerCase() === String(b.section).trim().toLowerCase());
+    if (!section) throw bad(`Batch "${batch.name}" has no section "${String(b.section).trim()}"`);
+  }
 
   const pattern = batch.exam_pattern_id
     ? (await pool.query('SELECT duration_min, marks_correct, marks_wrong FROM exam_patterns WHERE id = $1', [batch.exam_pattern_id])).rows[0]
@@ -58,6 +64,7 @@ router.post('/', route(async (req, res) => {
     marks_correct: num(b.marksCorrect, pattern?.marks_correct ?? 1),
     marks_wrong: num(b.marksWrong, pattern?.marks_wrong ?? 0),
     created_by: req.user.user_id,
+    section,
   };
   if (!(fields.duration_min > 0) || !(fields.marks_correct > 0) || !(fields.marks_wrong >= 0)) throw bad('Check duration and marks');
   const test = await insertTest(pool, fields, questionIds);
@@ -93,7 +100,8 @@ router.post('/:id/paper', route(async (req, res) => {
     `SELECT q.id, q.correct_index, jsonb_array_length(q.options) AS n FROM test_questions tq JOIN questions q ON q.id = tq.question_id
       WHERE tq.test_id = $1 ORDER BY tq.position`, [test.id]
   );
-  const roster = new Set((await pool.query('SELECT student_id FROM batch_students WHERE batch_id = $1', [test.batch_id])).rows.map((r) => r.student_id));
+  const roster = new Set((await pool.query('SELECT student_id FROM batch_students WHERE batch_id = $1 AND ($2::text IS NULL OR section = $2)',
+    [test.batch_id, test.section ?? null])).rows.map((r) => r.student_id));
   const results = Array.isArray(req.body.results) ? req.body.results : [];
   if (!results.length) throw bad('No results to save');
   const client = await pool.connect();
@@ -101,7 +109,7 @@ router.post('/:id/paper', route(async (req, res) => {
     await client.query('BEGIN');
     for (const r of results) {
       const studentId = intId(r.studentId, 'student');
-      if (!roster.has(studentId)) throw bad(`Student ${studentId} is not in this batch`);
+      if (!roster.has(studentId)) throw bad(`Student ${studentId} is not in this ${test.section ? `section (${test.section})` : 'batch'}`);
       if (!Array.isArray(r.answers) || r.answers.length !== qs.length) throw bad(`Give ${qs.length} answers per student (null for skipped)`);
       const responses = qs.map((q, i) => {
         const v = r.answers[i];

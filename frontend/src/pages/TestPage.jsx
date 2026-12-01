@@ -149,7 +149,7 @@ export default function TestPage() {
         <div>
           <Link to={`/batch/${test.batch_id}`} className="text-sm text-ink-soft">← Batch</Link>
           <h1 className="h1">{test.title}</h1>
-          <p className="text-sm text-ink-soft">{KIND_LABEL[test.kind]} · {test.mode === 'paper' ? 'on paper' : 'online'} · {questions.length} questions · {test.duration_min} min · +{Number(test.marks_correct)} / −{Number(test.marks_wrong)} · <span className="capitalize">{test.status}</span></p>
+          <p className="text-sm text-ink-soft">{KIND_LABEL[test.kind]}{test.section ? ` · Section ${test.section}` : ""} · {test.mode === 'paper' ? 'on paper' : 'online'} · {questions.length} questions · {test.duration_min} min · +{Number(test.marks_correct)} / −{Number(test.marks_wrong)} · <span className="capitalize">{test.status}</span></p>
         </div>
         <div className="flex flex-wrap gap-2">
           {test.status === 'draft' && <button className="btn-primary" disabled={!!busy} onClick={() => act('pub', async () => { await api(`/tests/${id}/status`, { method: 'POST', body: { status: 'published' } }); reload(); })}>Publish to students</button>}
@@ -162,7 +162,7 @@ export default function TestPage() {
       <ErrorNote error={err} />
       {test.status === 'published' && test.mode === 'online' && <p className="rounded-lg bg-secondary px-3 py-2 text-sm">Each student got a WhatsApp link that opens this test. They can also open <code>{loginLink}</code> and log in with their mobile number.</p>}
 
-      {test.mode === 'paper' && roster && <PaperEntry test={test} questions={questions} students={roster.students} onSaved={reload} />}
+      {test.mode === 'paper' && roster && <PaperEntry test={test} questions={questions} students={roster.students.filter((s) => !test.section || s.section === test.section)} onSaved={reload} />}
 
       <section className="grid gap-4 sm:grid-cols-3">
         <Stat label="Submitted" value={`${d.participation.submitted} / ${d.participation.total}`} hint={d.participation.pct != null ? `${d.participation.pct}% of the batch` : null} />

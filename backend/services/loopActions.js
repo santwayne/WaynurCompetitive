@@ -24,10 +24,10 @@ export async function approvedBank(centreId, topicIds) {
 
 export async function insertTest(client, fields, questionIds) {
   const { rows } = await client.query(
-    `INSERT INTO tests (centre_id, batch_id, title, kind, mode, parent_test_id, duration_min, marks_correct, marks_wrong, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+    `INSERT INTO tests (centre_id, batch_id, title, kind, mode, parent_test_id, duration_min, marks_correct, marks_wrong, created_by, section)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
     [fields.centre_id, fields.batch_id, fields.title, fields.kind, fields.mode, fields.parent_test_id ?? null,
-      fields.duration_min, fields.marks_correct, fields.marks_wrong, fields.created_by]
+      fields.duration_min, fields.marks_correct, fields.marks_wrong, fields.created_by, fields.section ?? null]
   );
   const test = rows[0];
   for (const [i, qid] of questionIds.entries()) {
@@ -39,7 +39,8 @@ export async function insertTest(client, fields, questionIds) {
 // Everything diagnose() needs for one test. onlyStudents narrows to a set of ids.
 export async function testData(test, onlyStudents = null) {
   const [students, questions, attempts] = await Promise.all([
-    pool.query(`SELECT s.id, s.name FROM batch_students bs JOIN students s ON s.id = bs.student_id WHERE bs.batch_id = $1`, [test.batch_id]),
+    pool.query(`SELECT s.id, s.name FROM batch_students bs JOIN students s ON s.id = bs.student_id
+                 WHERE bs.batch_id = $1 AND ($2::text IS NULL OR bs.section = $2)`, [test.batch_id, test.section ?? null]),
     pool.query(`SELECT q.id, q.topic_id FROM test_questions tq JOIN questions q ON q.id = tq.question_id WHERE tq.test_id = $1 ORDER BY tq.position`, [test.id]),
     pool.query(`SELECT a.id, a.student_id, a.score FROM attempts a WHERE a.test_id = $1 AND a.submitted_at IS NOT NULL`, [test.id]),
   ]);

@@ -1,5 +1,5 @@
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { BookOpen, Building2, FileText, GraduationCap, LayoutGrid, LogOut, MessageCircle, Users } from 'lucide-react';
+import { BookOpen, Building2, FileText, GraduationCap, LayoutGrid, LogOut, MessageCircle, Settings, Users } from 'lucide-react';
 import { getSession, setSession } from './api.js';
 import { inApp } from './native.js';
 import Login from './pages/Login.jsx';
@@ -9,6 +9,7 @@ import Batch from './pages/Batch.jsx';
 import NewTest from './pages/NewTest.jsx';
 import TestPage from './pages/TestPage.jsx';
 import Questions from './pages/Questions.jsx';
+import Patterns from './pages/Patterns.jsx';
 import Staff from './pages/Staff.jsx';
 import StudentHome from './pages/StudentHome.jsx';
 import TakeTest from './pages/TakeTest.jsx';
@@ -23,6 +24,7 @@ import AdminHome from './pages/admin/AdminHome.jsx';
 import AdminCentre from './pages/admin/AdminCentre.jsx';
 import AdminPatterns from './pages/admin/AdminPatterns.jsx';
 import AdminTemplates from './pages/admin/AdminTemplates.jsx';
+import AdminSettings from './pages/admin/AdminSettings.jsx';
 
 function Shell({ links, children }) {
   const s = getSession();
@@ -53,6 +55,7 @@ function Shell({ links, children }) {
 const STAFF_LINKS = [
   { to: '/', label: 'Batches', icon: LayoutGrid },
   { to: '/questions', label: 'Question bank', icon: BookOpen },
+  { to: '/patterns', label: 'Exam patterns', icon: FileText },
   { to: '/staff', label: 'Team', icon: Users },
   { to: '/whatsapp', label: 'WhatsApp', icon: MessageCircle },
 ];
@@ -60,6 +63,7 @@ const ADMIN_LINKS = [
   { to: '/admin', label: 'Centres', icon: Building2 },
   { to: '/admin/patterns', label: 'Exam patterns', icon: FileText },
   { to: '/admin/whatsapp', label: 'WhatsApp set-up', icon: MessageCircle },
+  { to: '/admin/settings', label: 'Claude AI', icon: Settings },
 ];
 const STUDENT_LINKS = [{ to: '/', label: 'My tests', icon: GraduationCap }];
 
@@ -80,6 +84,7 @@ export default function App() {
           <Route path="/admin/centres/:id" element={<AdminCentre />} />
           <Route path="/admin/patterns" element={<AdminPatterns />} />
           <Route path="/admin/whatsapp" element={<AdminTemplates />} />
+          <Route path="/admin/settings" element={<AdminSettings />} />
           <Route path="*" element={<Navigate to="/admin" />} />
         </Routes>
       </Shell>
@@ -117,6 +122,7 @@ export default function App() {
         <Route path="/batch/:id/new-test" element={<NewTest />} />
         <Route path="/tests/:id" element={<TestPage />} />
         <Route path="/questions" element={<Questions />} />
+        <Route path="/patterns" element={<Patterns />} />
         <Route path="/staff" element={<Staff />} />
         <Route path="/whatsapp" element={<WhatsApp />} />
         <Route path="*" element={<Navigate to="/" />} />
