@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { api } from '../../api.js';
+import { api, fmtMarks } from '../../api.js';
 import { ErrorNote, Loading, useApi } from '../../components/ui.jsx';
 
 // Shared exam patterns every centre can pick for a batch. When the official
 // pattern changes, add a new version rather than editing the old one.
 function Row({ p, onSaved }) {
   const [edit, setEdit] = useState(false);
-  const [f, setF] = useState({ name: p.name, durationMin: p.duration_min, marksCorrect: Number(p.marks_correct), marksWrong: Number(p.marks_wrong) });
+  const [f, setF] = useState({ name: p.name, durationMin: p.duration_min, marksCorrect: fmtMarks(p.marks_correct), marksWrong: fmtMarks(p.marks_wrong) });
   const [err, setErr] = useState(null);
   async function save() {
     setErr(null);
@@ -18,7 +18,7 @@ function Row({ p, onSaved }) {
     return (
       <tr className="border-t border-border">
         <td className="py-2 font-medium">{p.name}<div className="text-xs text-ink-soft">{p.code}</div></td><td>{p.version}</td><td>{p.duration_min} min</td>
-        <td>+{Number(p.marks_correct)} / −{Number(p.marks_wrong)}</td><td>{p.sections.map((s) => `${s.subject} ${s.questions}`).join(' · ') || '–'}</td><td>{p.batches}</td>
+        <td>+{fmtMarks(p.marks_correct)} / −{fmtMarks(p.marks_wrong)}</td><td>{p.sections.map((s) => `${s.subject} ${s.questions}`).join(' · ') || '–'}</td><td>{p.batches}</td>
         <td className="text-right"><button className="text-sm font-semibold text-terracotta" onClick={() => setEdit(true)}>Edit</button></td>
       </tr>
     );
@@ -69,7 +69,7 @@ export default function AdminPatterns() {
         <div><label className="label" htmlFor="xv">Version</label><input id="xv" className="input" value={f.version} onChange={set('version')} required /></div>
         <div><label className="label" htmlFor="xd">Minutes</label><input id="xd" className="input" inputMode="numeric" value={f.durationMin} onChange={set('durationMin')} required /></div>
         <div><label className="label" htmlFor="xm">Marks per correct</label><input id="xm" className="input" value={f.marksCorrect} onChange={set('marksCorrect')} required /></div>
-        <div><label className="label" htmlFor="xw">Marks cut per wrong</label><input id="xw" className="input" value={f.marksWrong} onChange={set('marksWrong')} required /></div>
+        <div><label className="label" htmlFor="xw">Marks cut per wrong (0.5, or 1/3 for a third)</label><input id="xw" className="input" value={f.marksWrong} onChange={set('marksWrong')} required /></div>
         <div className="sm:col-span-3"><label className="label" htmlFor="xs">Sections, one per line ("Subject: questions")</label><textarea id="xs" className="input h-24" value={f.sections} onChange={set('sections')} placeholder={'Reasoning: 25\nGeneral Awareness: 25'} /></div>
         <button className="btn-primary sm:w-fit">Add</button>
       </form>

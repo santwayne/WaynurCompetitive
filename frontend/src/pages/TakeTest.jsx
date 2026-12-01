@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { api } from '../api.js';
+import { api, fmtMarks } from '../api.js';
 import { ErrorNote, Loading } from '../components/ui.jsx';
 
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
@@ -59,7 +59,7 @@ export default function TakeTest() {
           {left == null ? '' : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`}
         </span>
       </div>
-      <p className="text-xs text-ink-soft">+{Number(t.test.marks_correct)} for a right answer, −{Number(t.test.marks_wrong)} for a wrong one, 0 if you skip. Answered {answered} of {t.questions.length}.</p>
+      <p className="text-xs text-ink-soft">+{fmtMarks(t.test.marks_correct)} for a right answer, −{fmtMarks(t.test.marks_wrong)} for a wrong one, 0 if you skip. Answered {answered} of {t.questions.length}.</p>
       <ErrorNote error={err} />
       <div className="card space-y-4">
         <div className="text-sm text-ink-soft">Question {i + 1} of {t.questions.length}</div>

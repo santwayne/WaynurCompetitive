@@ -2,7 +2,7 @@ import { Router } from 'express';
 import pool from '../config/db.js';
 import { requireAuth, requireStaff } from '../middleware/auth.js';
 import { ownBatch } from './centre.js';
-import { bad, intId, notFound, route, text } from '../services/util.js';
+import { bad, intId, isVagueTitle, notFound, parseMarks, route, text } from '../services/util.js';
 import { commonStudents, compareTopics, diagnose, pickPractice, planInterventions, scoreResponses } from '../services/loop.js';
 import {
   approvedBank, createActions, createRetest, insertTest, ownTest, setTestStatus, testData,
@@ -18,7 +18,7 @@ router.use(requireAuth, requireStaff);
 //    durationMin?, marksCorrect?, marksWrong? }   (defaults come from the batch's exam pattern)
 router.post('/', route(async (req, res) => {
   const b = req.body;
-  const batch = await ownBatch(req.user.centre_id, b.batchId);
+  const batch = await ownBatch(req.user.centre_id, b.batchId, req.user);
   if (!['exit_ticket', 'scheduled'].includes(b.kind)) throw bad('Kind must be exit_ticket or scheduled');
   const { kind } = b;
   const mode = b.mode === 'paper' ? 'paper' : 'online';
@@ -54,15 +54,19 @@ router.post('/', route(async (req, res) => {
     ? (await pool.query('SELECT duration_min, marks_correct, marks_wrong FROM exam_patterns WHERE id = $1', [batch.exam_pattern_id])).rows[0]
     : null;
   const num = (v, fallback) => (v === undefined || v === null || v === '' ? fallback : Number(v));
+  const marks = (v, fallback) => (v === undefined || v === null || v === '' ? Number(fallback) : parseMarks(v));
+  // The name goes to students and parents on WhatsApp ("scored 8 / 12 in …"), so it must say what the test was.
+  const title = text(b.title, 'Test name', { max: 160 });
+  if (isVagueTitle(title)) throw bad(`"${title}" does not say what the test is. Use a name students and parents will recognise, e.g. "Percentages exit ticket, 1 Dec".`);
   const fields = {
     centre_id: req.user.centre_id,
     batch_id: batch.id,
-    title: text(b.title, 'Title', { max: 160 }),
+    title,
     kind,
     mode,
     duration_min: num(b.durationMin, kind === 'exit_ticket' ? 10 : pattern?.duration_min ?? 60),
-    marks_correct: num(b.marksCorrect, pattern?.marks_correct ?? 1),
-    marks_wrong: num(b.marksWrong, pattern?.marks_wrong ?? 0),
+    marks_correct: marks(b.marksCorrect, pattern?.marks_correct ?? 1),
+    marks_wrong: marks(b.marksWrong, pattern?.marks_wrong ?? 0),
     created_by: req.user.user_id,
     section,
   };
@@ -72,7 +76,7 @@ router.post('/', route(async (req, res) => {
 }));
 
 router.get('/:id', route(async (req, res) => {
-  const test = await ownTest(req.user.centre_id, req.params.id);
+  const test = await ownTest(req.user.centre_id, req.params.id, req.user);
   const { rows: questions } = await pool.query(
     `SELECT q.id, q.stem, q.options, q.correct_index, q.explanation, q.topic_id, t.name AS topic, t.subject, tq.position
        FROM test_questions tq JOIN questions q ON q.id = tq.question_id JOIN topics t ON t.id = q.topic_id
@@ -86,7 +90,7 @@ router.get('/:id', route(async (req, res) => {
 }));
 
 router.post('/:id/status', route(async (req, res) => {
-  const test = await setTestStatus(await ownTest(req.user.centre_id, req.params.id), req.body.status);
+  const test = await setTestStatus(await ownTest(req.user.centre_id, req.params.id, req.user), req.body.status);
   // WhatsApp-first: publishing an online test sends each student their link.
   if (test.status === 'published' && req.body.notify !== false) await dispatch(() => notifyTestOpen(test), 'test_open');
   res.json({ ok: true, status: test.status });
@@ -95,7 +99,7 @@ router.post('/:id/status', route(async (req, res) => {
 // POST /api/tests/:id/paper — marks from a paper test.
 //  { results: [{ studentId, answers: [chosenIndex | null, …] }] }  answers follow the test's question order.
 router.post('/:id/paper', route(async (req, res) => {
-  const test = await ownTest(req.user.centre_id, req.params.id);
+  const test = await ownTest(req.user.centre_id, req.params.id, req.user);
   const { rows: qs } = await pool.query(
     `SELECT q.id, q.correct_index, jsonb_array_length(q.options) AS n FROM test_questions tq JOIN questions q ON q.id = tq.question_id
       WHERE tq.test_id = $1 ORDER BY tq.position`, [test.id]
@@ -143,7 +147,7 @@ router.post('/:id/paper', route(async (req, res) => {
 }));
 
 router.get('/:id/diagnosis', route(async (req, res) => {
-  const test = await ownTest(req.user.centre_id, req.params.id);
+  const test = await ownTest(req.user.centre_id, req.params.id, req.user);
   const diag = diagnose(await testData(test));
   res.json({ test, diagnosis: diag, plan: planInterventions(diag) });
 }));
@@ -152,7 +156,7 @@ router.get('/:id/diagnosis', route(async (req, res) => {
 // list and per-student practice sets. Safe to press twice: existing items are kept.
 // WhatsApp: each weak student gets their practice link, the teacher the summary.
 router.post('/:id/actions', route(async (req, res) => {
-  const test = await ownTest(req.user.centre_id, req.params.id);
+  const test = await ownTest(req.user.centre_id, req.params.id, req.user);
   const out = await createActions(req.user.centre_id, test);
   if (req.body?.notify !== false) {
     await dispatch(async () => { await notifyPractice(test); await notifyTeacher(test); }, 'practice/teacher_report');
@@ -161,7 +165,7 @@ router.post('/:id/actions', route(async (req, res) => {
 }));
 
 router.get('/:id/actions', route(async (req, res) => {
-  const test = await ownTest(req.user.centre_id, req.params.id);
+  const test = await ownTest(req.user.centre_id, req.params.id, req.user);
   const { rows } = await pool.query(
     `SELECT i.id, i.topic_id, t.name AS topic, t.subject, i.kind, i.accuracy, i.note, i.status,
             count(p.id)::int AS practice_sets, count(p.completed_at)::int AS practice_done,
@@ -184,15 +188,15 @@ router.patch('/actions/:actionId', route(async (req, res) => {
 
 // POST /api/tests/:id/retest — a parallel test, created as a draft the teacher publishes.
 router.post('/:id/retest', route(async (req, res) => {
-  const test = await ownTest(req.user.centre_id, req.params.id);
+  const test = await ownTest(req.user.centre_id, req.params.id, req.user);
   res.status(201).json(await createRetest(req.user.centre_id, test, req.user.user_id));
 }));
 
 // GET /api/tests/:id/verify — on a re-test: did the intervention work?
 router.get('/:id/verify', route(async (req, res) => {
-  const retest = await ownTest(req.user.centre_id, req.params.id);
+  const retest = await ownTest(req.user.centre_id, req.params.id, req.user);
   if (retest.kind !== 'retest' || !retest.parent_test_id) throw bad('Verify works on a re-test');
-  const original = await ownTest(req.user.centre_id, retest.parent_test_id);
+  const original = await ownTest(req.user.centre_id, retest.parent_test_id, req.user);
   const [a, b] = [await testData(original), await testData(retest)];
   const both = commonStudents(a.attempts, b.attempts);
   const before = diagnose(await testData(original, both));
@@ -207,7 +211,7 @@ router.get('/:id/verify', route(async (req, res) => {
 const SENDERS = { students: notifyTestOpen, practice: notifyPractice, parents: notifyParents, teacher: notifyTeacher };
 
 router.get('/:id/whatsapp', route(async (req, res) => {
-  const test = await ownTest(req.user.centre_id, req.params.id);
+  const test = await ownTest(req.user.centre_id, req.params.id, req.user);
   const { rows } = await pool.query(
     `SELECT m.kind, m.status, count(*)::int AS n FROM whatsapp_messages m
       WHERE m.centre_id = $1 AND m.direction = 'out' AND (
@@ -222,7 +226,7 @@ router.get('/:id/whatsapp', route(async (req, res) => {
 }));
 
 router.post('/:id/whatsapp', route(async (req, res) => {
-  const test = await ownTest(req.user.centre_id, req.params.id);
+  const test = await ownTest(req.user.centre_id, req.params.id, req.user);
   const fn = SENDERS[req.body.send];
   if (!fn) throw bad('send must be students, practice, parents or teacher');
   if (req.body.send === 'students' && (test.status !== 'published' || test.mode !== 'online')) throw bad('Publish the online test first');

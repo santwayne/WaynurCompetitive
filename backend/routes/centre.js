@@ -68,8 +68,10 @@ router.get('/batches', route(async (req, res) => {
             (SELECT count(*)::int FROM batch_students bs JOIN students s ON s.id = bs.student_id WHERE bs.batch_id = b.id AND s.active) AS students,
             (SELECT count(*)::int FROM tests t WHERE t.batch_id = b.id) AS tests
        FROM batches b LEFT JOIN exam_patterns p ON p.id = b.exam_pattern_id
-      WHERE b.centre_id = $1 ORDER BY b.active DESC, b.name`,
-    [req.user.centre_id]
+      WHERE b.centre_id = $1
+        AND ($2::int IS NULL OR EXISTS (SELECT 1 FROM batch_teachers bt WHERE bt.batch_id = b.id AND bt.user_id = $2))
+      ORDER BY b.active DESC, b.name`,
+    [req.user.centre_id, isTeacher(req.user) ? req.user.user_id : null]
   );
   res.json({ batches: rows });
 }));
@@ -112,9 +114,28 @@ router.post('/batches', requireLead, route(async (req, res) => {
   }
 }));
 
-async function ownBatch(centreId, batchId) {
-  const { rows } = await pool.query('SELECT * FROM batches WHERE id = $1 AND centre_id = $2', [intId(batchId, 'batch'), centreId]);
+// A teacher (role "teacher") only works with the batches where they are
+// ticked under Batch teachers. Owner and academic head see every batch.
+export const isTeacher = (user) => user?.kind === 'staff' && user.role === 'teacher';
+
+async function ownBatch(centreId, batchId, user = null) {
+  const { rows } = await pool.query(
+    `SELECT b.* FROM batches b WHERE b.id = $1 AND b.centre_id = $2
+        AND ($3::int IS NULL OR EXISTS (SELECT 1 FROM batch_teachers bt WHERE bt.batch_id = b.id AND bt.user_id = $3))`,
+    [intId(batchId, 'batch'), centreId, isTeacher(user) ? user.user_id : null]);
   if (!rows.length) throw notFound('Batch not found');
+  return rows[0];
+}
+
+// A teacher may only touch students who sit in one of their batches.
+export async function ownStudent(user, studentId) {
+  const id = intId(studentId, 'student');
+  const { rows } = await pool.query(
+    `SELECT s.* FROM students s WHERE s.id = $1 AND s.centre_id = $2
+        AND ($3::int IS NULL OR EXISTS (SELECT 1 FROM batch_students bs JOIN batch_teachers bt ON bt.batch_id = bs.batch_id
+                                         WHERE bs.student_id = s.id AND bt.user_id = $3))`,
+    [id, user.centre_id, isTeacher(user) ? user.user_id : null]);
+  if (!rows.length) throw notFound('Student not found');
   return rows[0];
 }
 
@@ -123,7 +144,7 @@ async function ownBatch(centreId, batchId) {
 // test was made for cannot be removed (the test would lose its students);
 // students in a removed section go back to "no section".
 router.patch('/batches/:id', requireLead, route(async (req, res) => {
-  const batch = await ownBatch(req.user.centre_id, req.params.id);
+  const batch = await ownBatch(req.user.centre_id, req.params.id, req.user);
   const b = req.body;
   const patternId = b.examPatternId !== undefined ? await patternVisible(req.user.centre_id, b.examPatternId || null) : batch.exam_pattern_id;
   const sections = b.sections !== undefined ? cleanSections(b.sections) : batch.sections;
@@ -145,7 +166,7 @@ router.patch('/batches/:id', requireLead, route(async (req, res) => {
 }));
 
 router.get('/batches/:id', route(async (req, res) => {
-  const batch = await ownBatch(req.user.centre_id, req.params.id);
+  const batch = await ownBatch(req.user.centre_id, req.params.id, req.user);
   const [students, tests, teachers] = await Promise.all([
     pool.query(
       `SELECT s.id, s.name, s.phone, s.roll_no, s.parent_name, s.parent_phone, s.active, bs.section FROM batch_students bs JOIN students s ON s.id = bs.student_id
@@ -165,7 +186,7 @@ router.get('/batches/:id', route(async (req, res) => {
 // approve (on WhatsApp or in the panel) what goes to parents: the absent list
 // and the monthly progress report. No teacher = the owner approves.
 router.put('/batches/:id/teachers', requireLead, route(async (req, res) => {
-  const batch = await ownBatch(req.user.centre_id, req.params.id);
+  const batch = await ownBatch(req.user.centre_id, req.params.id, req.user);
   const ids = [...new Set((Array.isArray(req.body.userIds) ? req.body.userIds : []).map((x) => intId(x, 'teacher')))];
   if (ids.length) {
     const ok = await pool.query('SELECT count(*)::int AS n FROM users WHERE centre_id = $1 AND active AND id = ANY($2::int[])', [req.user.centre_id, ids]);
@@ -246,7 +267,8 @@ async function upsertStudent(client, centreId, { name, phone, roll_no, password,
 }
 
 router.post('/students', route(async (req, res) => {
-  const batch = req.body.batchId ? await ownBatch(req.user.centre_id, req.body.batchId) : null;
+  if (isTeacher(req.user) && !req.body.batchId) throw bad('Pick one of your batches for the student');
+  const batch = req.body.batchId ? await ownBatch(req.user.centre_id, req.body.batchId, req.user) : null;
   const r = await upsertStudent(pool, req.user.centre_id, req.body, batch);
   if (r.parentChanged) await dispatch(() => notifyParentWelcome(req.user.centre_id, r.id, batch?.name), 'parent_welcome');
   res.status(r.created ? 201 : 200).json({ student_id: r.id, created: r.created, parent_welcome: r.parentChanged });
@@ -255,7 +277,7 @@ router.post('/students', route(async (req, res) => {
 // POST /api/centre/batches/:id/students/import — { csv: "name,phone,roll_no\n…" }
 // All or nothing: one bad row rolls the whole file back and names the row.
 router.post('/batches/:id/students/import', route(async (req, res) => {
-  const batch = await ownBatch(req.user.centre_id, req.params.id);
+  const batch = await ownBatch(req.user.centre_id, req.params.id, req.user);
   const rows = parseCsv(req.body.csv);
   if (!rows.length) throw bad('The file has no rows. First line must be: name,phone,roll_no,parent_phone,parent_name');
   if (rows.length > 2000) throw bad('Up to 2000 students per file');
@@ -293,9 +315,8 @@ router.post('/batches/:id/students/import', route(async (req, res) => {
 // active: false = "left the coaching": the student can no longer log in and
 // no longer counts in the plan's limit; their old results stay.
 router.patch('/students/:id', route(async (req, res) => {
-  const id = intId(req.params.id, 'student');
-  const cur = (await pool.query('SELECT * FROM students WHERE id = $1 AND centre_id = $2', [id, req.user.centre_id])).rows[0];
-  if (!cur) throw notFound('Student not found');
+  const cur = await ownStudent(req.user, req.params.id);
+  const { id } = cur;
   const b = req.body;
   let parent = cur.parent_phone;
   if (b.parent_phone !== undefined) {
@@ -335,11 +356,9 @@ router.patch('/students/:id', route(async (req, res) => {
 
 // POST /api/centre/students/:id/move — { fromBatchId, toBatchId }
 router.post('/students/:id/move', route(async (req, res) => {
-  const id = intId(req.params.id, 'student');
-  const st = await pool.query('SELECT 1 FROM students WHERE id = $1 AND centre_id = $2', [id, req.user.centre_id]);
-  if (!st.rowCount) throw notFound('Student not found');
-  const from = await ownBatch(req.user.centre_id, req.body.fromBatchId);
-  const to = await ownBatch(req.user.centre_id, req.body.toBatchId);
+  const { id } = await ownStudent(req.user, req.params.id);
+  const from = await ownBatch(req.user.centre_id, req.body.fromBatchId, req.user);
+  const to = await ownBatch(req.user.centre_id, req.body.toBatchId, req.user);
   if (from.id === to.id) throw bad('Pick a different batch');
   const client = await pool.connect();
   try {
@@ -367,7 +386,7 @@ router.get('/whatsapp', route(async (req, res) => {
 
 // PUT /api/centre/batches/:id/students/:studentId/section — { section: "A" | null }
 router.put('/batches/:id/students/:studentId/section', route(async (req, res) => {
-  const batch = await ownBatch(req.user.centre_id, req.params.id);
+  const batch = await ownBatch(req.user.centre_id, req.params.id, req.user);
   const sid = intId(req.params.studentId, 'student');
   let sec = null;
   if (req.body.section !== undefined && req.body.section !== null && String(req.body.section).trim()) {
@@ -380,7 +399,7 @@ router.put('/batches/:id/students/:studentId/section', route(async (req, res) =>
 }));
 
 router.delete('/batches/:id/students/:studentId', route(async (req, res) => {
-  const batch = await ownBatch(req.user.centre_id, req.params.id);
+  const batch = await ownBatch(req.user.centre_id, req.params.id, req.user);
   await pool.query('DELETE FROM batch_students WHERE batch_id = $1 AND student_id = $2', [batch.id, intId(req.params.studentId, 'student')]);
   res.json({ ok: true });
 }));

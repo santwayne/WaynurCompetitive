@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import pool from '../config/db.js';
 import { requireAuth, requireLead, requireStaff } from '../middleware/auth.js';
-import { bad, intId, notFound, parseCsv, route, text } from '../services/util.js';
+import { bad, intId, notFound, parseCsv, parseMarks, route, text } from '../services/util.js';
 
 // Exam patterns, the subject → topic map, and the teacher-approved question bank.
 const router = Router();
@@ -22,7 +22,7 @@ router.get('/exam-patterns', route(async (req, res) => {
 // in the Super Admin panel). Owner / academic head only.
 function patternFields(b, { partial = false, cur = null } = {}) {
   const num = (v, what, min) => {
-    const n = Number(v);
+    const n = parseMarks(v);
     if (!Number.isFinite(n) || n < min) throw bad(`${what} must be ${min} or more`);
     return n;
   };
@@ -37,7 +37,7 @@ function patternFields(b, { partial = false, cur = null } = {}) {
     name: pick('name', (v) => text(v, 'Name', { max: 120 }), cur?.name),
     duration_min: pick('durationMin', (v) => Math.round(num(v, 'Duration', 1)), cur?.duration_min),
     marks_correct: pick('marksCorrect', (v) => num(v, 'Marks per correct answer', 0.25), cur?.marks_correct),
-    marks_wrong: pick('marksWrong', (v) => num(v ?? 0, 'Negative marks', 0), cur?.marks_wrong),
+    marks_wrong: pick('marksWrong', (v) => num(v ?? 0, 'Negative marks (e.g. 0.5 or 1/3)', 0), cur?.marks_wrong),
     sections,
   };
 }

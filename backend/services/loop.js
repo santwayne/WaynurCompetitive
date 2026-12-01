@@ -12,14 +12,20 @@ export const RULES = {
   practiceSize: Number(process.env.LOOP_PRACTICE_SIZE) || 5,
 };
 
-/** Marks for one attempt: +correct, −wrong, 0 for skipped. */
+/**
+ * Marks for one attempt: +correct, −wrong, 0 for skipped. Worked out with the
+ * full marks (1/3 stays 0.33333333) and only the total is rounded to 2
+ * decimals: 2 right and 4 wrong at +1 / −1/3 = 0.67, not 0.68.
+ */
 export function scoreResponses(responses, marksCorrect, marksWrong) {
-  let score = 0;
+  let right = 0;
+  let wrong = 0;
   for (const r of responses) {
     if (r.chosen_index === null || r.chosen_index === undefined) continue;
-    score += r.is_correct ? Number(marksCorrect) : -Number(marksWrong);
+    if (r.is_correct) right += 1; else wrong += 1;
   }
-  return Math.round(score * 100) / 100;
+  const score = right * Number(marksCorrect) - wrong * Number(marksWrong);
+  return Math.round((score + Math.sign(score) * 1e-9) * 100) / 100 || 0;
 }
 
 /**

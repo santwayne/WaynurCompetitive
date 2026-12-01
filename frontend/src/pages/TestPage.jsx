@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { MessageCircle } from 'lucide-react';
-import { api, getSession, KIND_LABEL, studentLoginLink } from '../api.js';
+import { api, getSession, KIND_LABEL, studentLoginLink, fmtMarks } from '../api.js';
 import { Bar, ErrorNote, Loading, Stat, useApi } from '../components/ui.jsx';
 
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
@@ -149,7 +149,7 @@ export default function TestPage() {
         <div>
           <Link to={`/batch/${test.batch_id}`} className="text-sm text-ink-soft">← Batch</Link>
           <h1 className="h1">{test.title}</h1>
-          <p className="text-sm text-ink-soft">{KIND_LABEL[test.kind]}{test.section ? ` · Section ${test.section}` : ""} · {test.mode === 'paper' ? 'on paper' : 'online'} · {questions.length} questions · {test.duration_min} min · +{Number(test.marks_correct)} / −{Number(test.marks_wrong)} · <span className="capitalize">{test.status}</span></p>
+          <p className="text-sm text-ink-soft">{KIND_LABEL[test.kind]}{test.section ? ` · Section ${test.section}` : ""} · {test.mode === 'paper' ? 'on paper' : 'online'} · {questions.length} questions · {test.duration_min} min · +{fmtMarks(test.marks_correct)} / −{fmtMarks(test.marks_wrong)} · <span className="capitalize">{test.status}</span></p>
         </div>
         <div className="flex flex-wrap gap-2">
           {test.status === 'draft' && <button className="btn-primary" disabled={!!busy} onClick={() => act('pub', async () => { await api(`/tests/${id}/status`, { method: 'POST', body: { status: 'published' } }); reload(); })}>Publish to students</button>}
@@ -166,7 +166,7 @@ export default function TestPage() {
 
       <section className="grid gap-4 sm:grid-cols-3">
         <Stat label="Submitted" value={`${d.participation.submitted} / ${d.participation.total}`} hint={d.participation.pct != null ? `${d.participation.pct}% of the batch` : null} />
-        <Stat label="Average score" value={avg ?? '–'} hint={`out of ${questions.length * Number(test.marks_correct)}`} />
+        <Stat label="Average score" value={avg ?? '–'} hint={`out of ${Math.round(questions.length * Number(test.marks_correct) * 100) / 100}`} />
         <Stat label="Topics to re-teach" value={d.topics.filter((t) => t.reteach).length} hint="below 60%, or 40%+ of students weak" />
       </section>
 

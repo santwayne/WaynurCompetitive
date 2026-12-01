@@ -101,6 +101,7 @@ test('set-up: centre with WhatsApp connected, a teacher, questions', { skip }, a
   assert.equal(wa.status, 200, JSON.stringify(wa.body));
   const t = await request(app).post('/api/centre/staff').set(auth(S.owner)).send({ name: 'Teacher', email: 't@sy.in', password: 'given-pass-1', role: 'teacher' });
   assert.equal(t.status, 201);
+  S.teacherId = t.body.user.id;
   const login = await request(app).post('/api/auth/login').send({ email: 't@sy.in', password: 'given-pass-1' });
   await request(app).post('/api/auth/change-password').set(auth(login.body.token)).send({ currentPassword: 'given-pass-1', newPassword: 'teacher-own-pass' });
   S.teacher = (await request(app).post('/api/auth/login').send({ email: 't@sy.in', password: 'teacher-own-pass' })).body.token;
@@ -148,6 +149,8 @@ test('sections: a batch has sections; a student sits in one; bad names are refus
   assert.equal(b.status, 201, JSON.stringify(b.body));
   S.batch = b.body.batch.id;
   assert.deepEqual(b.body.batch.sections, ['Morning', 'Evening']);
+  // The teacher teaches this batch (only then can they see it, its students and its tests).
+  assert.equal((await request(app).put(`/api/centre/batches/${S.batch}/teachers`).set(auth(S.owner)).send({ userIds: [S.teacherId] })).status, 200);
   assert.equal((await request(app).delete(`/api/syllabus/exam-patterns/${S.pattern}`).set(auth(S.owner))).status, 400, 'pattern in use');
   assert.equal((await request(app).patch(`/api/centre/batches/${S.batch}`).set(auth(S.owner)).send({ sections: ['A', 'a'] })).status, 400, 'duplicate');
   assert.equal((await request(app).post('/api/centre/students').set(auth(S.owner))

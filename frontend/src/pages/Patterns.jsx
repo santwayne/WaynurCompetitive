@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, getSession } from '../api.js';
+import { api, fmtMarks, getSession } from '../api.js';
 import { ErrorNote, Loading, useApi } from '../components/ui.jsx';
 
 // The centre's own exam patterns (marking + time + sections), next to the
@@ -13,7 +13,7 @@ const readSections = (textValue) => textValue.split('\n').map((l) => l.trim()).f
   return { subject: m[1], questions: Number(m[2]) };
 });
 const writeSections = (list) => (list || []).map((s) => `${s.subject}: ${s.questions}`).join('\n');
-const marks = (p) => `+${Number(p.marks_correct)} / −${Number(p.marks_wrong)}`;
+const marks = (p) => `+${fmtMarks(p.marks_correct)} / −${fmtMarks(p.marks_wrong)}`;
 
 function PatternForm({ initial, onSubmit, onCancel, submitLabel, withCode }) {
   const [f, setF] = useState(initial);
@@ -35,8 +35,8 @@ function PatternForm({ initial, onSubmit, onCancel, submitLabel, withCode }) {
       <div className={withCode ? '' : 'sm:col-span-2'}><label className="label" htmlFor="pn">Name</label><input id="pn" className="input" value={f.name} onChange={set('name')} placeholder="e.g. Our weekly mock" maxLength={120} required /></div>
       {withCode && <div><label className="label" htmlFor="pv">Version</label><input id="pv" className="input" value={f.version} onChange={set('version')} maxLength={20} required /></div>}
       <div><label className="label" htmlFor="pd">Minutes</label><input id="pd" className="input" type="number" min="1" value={f.durationMin} onChange={set('durationMin')} required /></div>
-      <div><label className="label" htmlFor="pm">Marks per correct answer</label><input id="pm" className="input" type="number" min="0.25" step="0.01" value={f.marksCorrect} onChange={set('marksCorrect')} required /></div>
-      <div><label className="label" htmlFor="pw">Marks cut per wrong answer</label><input id="pw" className="input" type="number" min="0" step="0.01" value={f.marksWrong} onChange={set('marksWrong')} required /></div>
+      <div><label className="label" htmlFor="pm">Marks per correct answer</label><input id="pm" className="input" inputMode="decimal" value={f.marksCorrect} onChange={set('marksCorrect')} placeholder="2" required /></div>
+      <div><label className="label" htmlFor="pw">Marks cut per wrong answer (0.5, or 1/3 for a third)</label><input id="pw" className="input" value={f.marksWrong} onChange={set('marksWrong')} placeholder="0.5 or 1/3" required /></div>
       <div className="sm:col-span-3"><label className="label" htmlFor="ps">Sections, one per line ("Subject: questions"), optional</label>
         <textarea id="ps" className="input h-24" value={f.sections} onChange={set('sections')} placeholder={'Reasoning: 25\nGeneral Awareness: 25'} /></div>
       <div className="flex gap-2 sm:col-span-3">
@@ -53,16 +53,16 @@ function OwnPattern({ p, lead, onChanged }) {
   async function remove() {
     if (!window.confirm(`Delete the pattern "${p.name}"?`)) return;
     setErr(null);
-    try { await api(`/syllabus/exam-patterns/${p.id}`, { method: 'DELETE' }); onChanged(); } catch (x) { setErr(x.message); }
+    try { await api(`/syllabus/exam-patterns/${p.id}`, { method: 'DELETE' }); onChanged({ removed: p.id }); } catch (x) { setErr(x.message); }
   }
   if (edit) {
     return (
       <li className="py-4">
         <h3 className="mb-3 font-semibold">{p.code} · {p.version}</h3>
         <PatternForm
-          initial={{ name: p.name, durationMin: p.duration_min, marksCorrect: Number(p.marks_correct), marksWrong: Number(p.marks_wrong), sections: writeSections(p.sections) }}
+          initial={{ name: p.name, durationMin: p.duration_min, marksCorrect: fmtMarks(p.marks_correct), marksWrong: fmtMarks(p.marks_wrong), sections: writeSections(p.sections) }}
           submitLabel="Save" onCancel={() => setEdit(false)}
-          onSubmit={async (f) => { await api(`/syllabus/exam-patterns/${p.id}`, { method: 'PATCH', body: f }); setEdit(false); onChanged(); }} />
+          onSubmit={async (f) => { const r = await api(`/syllabus/exam-patterns/${p.id}`, { method: 'PATCH', body: f }); setEdit(false); onChanged({ saved: r.pattern }); }} />
       </li>
     );
   }
@@ -89,13 +89,29 @@ export default function Patterns() {
   const [data, error, reload] = useApi(() => api('/syllabus/exam-patterns'));
   const [adding, setAdding] = useState(false);
   const [copyOf, setCopyOf] = useState(null);
+  // The list shown: changed straight away from the API answer after an add /
+  // edit / delete, then refreshed from the server (so it never shows old data).
+  const [list, setList] = useState(null);
+  useEffect(() => { if (data) setList(data.patterns); }, [data]);
+  function changed({ saved, removed } = {}) {
+    setList((cur) => {
+      let next = [...(cur || [])];
+      if (removed) next = next.filter((x) => x.id !== removed);
+      if (saved) {
+        const row = { ...next.find((x) => x.id === saved.id), ...saved, shared: false };
+        next = next.some((x) => x.id === saved.id) ? next.map((x) => (x.id === saved.id ? row : x)) : [...next, { batches: 0, ...row }];
+      }
+      return next;
+    });
+    reload();
+  }
   if (error) return <ErrorNote error={error} />;
-  if (!data) return <Loading />;
-  const own = data.patterns.filter((p) => !p.shared);
-  const shared = data.patterns.filter((p) => p.shared);
+  if (!data || !list) return <Loading />;
+  const own = list.filter((p) => !p.shared);
+  const shared = list.filter((p) => p.shared);
   const blank = { code: '', name: '', version: String(new Date().getFullYear()), durationMin: 60, marksCorrect: 1, marksWrong: 0, sections: '' };
   const fromShared = (p) => ({ code: `${p.code}-OWN`.slice(0, 40), name: `${p.name} (our marking)`, version: p.version, durationMin: p.duration_min,
-    marksCorrect: Number(p.marks_correct), marksWrong: Number(p.marks_wrong), sections: writeSections(p.sections) });
+    marksCorrect: fmtMarks(p.marks_correct), marksWrong: fmtMarks(p.marks_wrong), sections: writeSections(p.sections) });
   const showForm = adding || copyOf;
   return (
     <div className="space-y-6">
@@ -114,10 +130,10 @@ export default function Patterns() {
             <h3 className="mb-3 font-semibold">{copyOf ? `New pattern based on ${copyOf.name}` : 'New pattern'}</h3>
             <PatternForm key={copyOf?.id ?? 'new'} withCode initial={copyOf ? fromShared(copyOf) : blank} submitLabel="Add pattern"
               onCancel={() => { setAdding(false); setCopyOf(null); }}
-              onSubmit={async (f) => { await api('/syllabus/exam-patterns', { method: 'POST', body: f }); setAdding(false); setCopyOf(null); reload(); }} />
+              onSubmit={async (f) => { const r = await api('/syllabus/exam-patterns', { method: 'POST', body: f }); setAdding(false); setCopyOf(null); changed({ saved: r.pattern }); }} />
           </div>
         )}
-        {own.length ? <ul className="divide-y divide-border">{own.map((p) => <OwnPattern key={p.id} p={p} lead={lead} onChanged={reload} />)}</ul>
+        {own.length ? <ul className="divide-y divide-border">{own.map((p) => <OwnPattern key={p.id} p={p} lead={lead} onChanged={changed} />)}</ul>
           : <p className="text-sm text-ink-soft">None yet.{lead ? ' Add your own, or copy a shared one below and change its marking.' : ' The owner or academic head can add them.'}</p>}
       </section>
 

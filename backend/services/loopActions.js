@@ -6,8 +6,13 @@ import { rewriteActions } from './aiLoop.js';
 // The Loop's actions, shared by the web panel (routes/tests.js) and the
 // teacher's WhatsApp commands (services/waInbound.js), so both behave the same.
 
-export async function ownTest(centreId, testId) {
-  const { rows } = await pool.query('SELECT * FROM tests WHERE id = $1 AND centre_id = $2', [intId(testId, 'test'), centreId]);
+// user (optional): a teacher only sees tests of the batches they are ticked under Batch teachers.
+export async function ownTest(centreId, testId, user = null) {
+  const teacherId = user?.kind === 'staff' && user.role === 'teacher' ? user.user_id : null;
+  const { rows } = await pool.query(
+    `SELECT t.* FROM tests t WHERE t.id = $1 AND t.centre_id = $2
+        AND ($3::int IS NULL OR EXISTS (SELECT 1 FROM batch_teachers bt WHERE bt.batch_id = t.batch_id AND bt.user_id = $3))`,
+    [intId(testId, 'test'), centreId, teacherId]);
   if (!rows.length) throw notFound('Test not found');
   return rows[0];
 }

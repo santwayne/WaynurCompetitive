@@ -25,12 +25,12 @@ async function setState(userId, state) {
      ON CONFLICT (user_id) DO UPDATE SET state = EXCLUDED.state, updated_at = now()`, [userId, JSON.stringify(state)]);
 }
 
-/** Batches this person can take attendance for: theirs if assigned, else every active batch (owner / head / unassigned teacher). */
+/** Batches this person can take attendance for: a teacher only their own (ticked under Batch teachers); owner / head every active batch. */
 async function myBatches(centreId, user) {
   const { rows: mine } = await pool.query(
     `SELECT b.* FROM batch_teachers bt JOIN batches b ON b.id = bt.batch_id WHERE bt.user_id = $1 AND b.active AND b.centre_id = $2 ORDER BY b.name`,
     [user.id, centreId]);
-  if (mine.length && user.role === 'teacher') return mine;
+  if (user.role === 'teacher') return mine;
   const { rows } = await pool.query('SELECT * FROM batches WHERE centre_id = $1 AND active ORDER BY name', [centreId]);
   return rows;
 }

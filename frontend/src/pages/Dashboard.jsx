@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, getSession, studentLoginLink, updateSession } from '../api.js';
-import { ErrorNote, Loading, useApi } from '../components/ui.jsx';
+import { api, getSession, studentLoginLink, updateSession, fmtMarks } from '../api.js';
+import { Bar, ErrorNote, Loading, useApi } from '../components/ui.jsx';
+import { STATUS_LABEL, STATUS_STYLE } from './BatchSyllabus.jsx';
 
 export default function Dashboard() {
   const s = getSession();
@@ -9,6 +10,7 @@ export default function Dashboard() {
   const [data, error, reload] = useApi(() => Promise.all([api('/centre/batches'), api('/syllabus/exam-patterns'), api('/centre/whatsapp'), api('/auth/me'), api('/classes/approvals'), api('/classes/plans/mine')]));
   const [f, setF] = useState({ name: '', examPatternId: '' });
   const [err, setErr] = useState(null);
+  const [planErr, setPlanErr] = useState(null);
 
   async function add(e) {
     e.preventDefault(); setErr(null);
@@ -21,7 +23,16 @@ export default function Dashboard() {
   }
   if (error) return <ErrorNote error={error} />;
   if (!data) return <Loading />;
-  const [{ batches }, { patterns }, wa, me, { approvals }, { plans }] = data;
+  const [{ batches }, { patterns }, wa, me, { approvals }, mine] = data;
+  const { plans, coverage, today } = mine;
+  async function setStatus(p, status) {
+    setPlanErr(null);
+    try { await api(`/classes/plans/${p.id}`, { method: 'PATCH', body: { status } }); reload(); } catch (x) { setPlanErr(x.message); }
+  }
+  // Classes still to do first, then the last week's (so a finished class can be marked Completed).
+  const schedule = [...plans.filter((p) => p.class_date >= today || ['planned', 'in_progress'].includes(p.status))]
+    .filter((p) => p.status !== 'cancelled');
+  const myBatchIds = [...new Set(plans.map((p) => p.batch_id))];
   const nice = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
   const code = me.centre?.code;
   if (code && code !== s.centreCode) updateSession({ centreCode: code });
@@ -50,16 +61,48 @@ export default function Dashboard() {
         </section>
       )}
       {plans.length > 0 && (
-        <section className="card">
-          <h2 className="h2 mb-2">My classes</h2>
-          <ul className="divide-y divide-border text-sm">
-            {plans.slice(0, 8).map((p) => (
-              <li key={p.id} className="flex flex-wrap justify-between gap-2 py-2">
-                <span><span className="text-ink-soft">{nice(p.class_date)}</span> · <Link to={`/batch/${p.batch_id}/syllabus`} className="font-medium">{p.batch}</Link>{p.section ? ` (${p.section})` : ''}: {p.title}</span>
-                <span className="text-xs">{p.status === 'done' ? 'Done' : p.status === 'cancelled' ? 'Cancelled' : ''}</span>
-              </li>
-            ))}
-          </ul>
+        <section className="card space-y-3">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <h2 className="h2">My classes</h2>
+            <span className="text-xs text-ink-soft">Set each class to In progress or Completed. Completed classes count towards syllabus coverage.</span>
+          </div>
+          <ErrorNote error={planErr} />
+          {myBatchIds.length > 0 && (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {myBatchIds.map((bid) => {
+                const c = coverage[bid];
+                const name = plans.find((p) => p.batch_id === bid)?.batch;
+                return c && c.total > 0 ? (
+                  <Link key={bid} to={`/batch/${bid}/syllabus`} className="space-y-1 rounded-lg border border-border p-3 text-sm hover:border-terracotta">
+                    <div className="flex justify-between"><span className="font-medium">{name}</span><span>Syllabus {c.done} of {c.total}</span></div>
+                    <Bar value={c.pct} />
+                  </Link>
+                ) : null;
+              })}
+            </div>
+          )}
+          {schedule.length ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead><tr className="text-left text-ink-soft"><th className="py-2 pr-3">Date</th><th className="pr-3">Batch</th><th className="pr-3">Subject</th><th className="pr-3">Topic</th><th className="pr-3">Status</th></tr></thead>
+                <tbody>
+                  {schedule.slice(0, 40).map((p) => (
+                    <tr key={p.id} className={`border-t border-border ${p.class_date === today ? 'bg-secondary/50' : ''}`}>
+                      <td className="whitespace-nowrap py-2 pr-3">{nice(p.class_date)}{p.class_date === today && <span className="ml-1 text-xs font-semibold text-terracotta">today</span>}</td>
+                      <td className="py-2 pr-3"><Link to={`/batch/${p.batch_id}/syllabus`} className="font-medium">{p.batch}</Link>{p.section ? ` (${p.section})` : ''}</td>
+                      <td className="py-2 pr-3">{p.subject || '–'}</td>
+                      <td className="py-2 pr-3">{p.title}</td>
+                      <td className="py-1 pr-3">
+                        <select className={`input !w-36 ${STATUS_STYLE[p.status]}`} aria-label={`Status of ${p.title}`} value={p.status} onChange={(e) => setStatus(p, e.target.value)}>
+                          {['planned', 'in_progress', 'done'].map((x) => <option key={x} value={x}>{STATUS_LABEL[x]}</option>)}
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : <p className="text-sm text-ink-soft">All your recent classes are completed.</p>}
         </section>
       )}
       {!wa.connected && (
@@ -73,7 +116,7 @@ export default function Dashboard() {
             <div className="mt-3 text-sm text-ink-soft">{b.students} students · {b.tests} tests</div>
           </Link>
         ))}
-        {!batches.length && <p className="text-sm text-ink-soft">No batches yet{lead ? '. Add your first one below.' : '. Ask the owner to add one.'}</p>}
+        {!batches.length && <p className="text-sm text-ink-soft">{lead ? 'No batches yet. Add your first one below.' : 'You are not a teacher of any batch yet. Ask the owner to tick you under Batch teachers on the batch page.'}</p>}
       </div>
       {lead && (
         <form onSubmit={add} className="card grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
@@ -81,7 +124,7 @@ export default function Dashboard() {
           <div><label className="label" htmlFor="bp">Exam pattern</label>
             <select id="bp" className="input" value={f.examPatternId} onChange={(e) => setF({ ...f, examPatternId: e.target.value })} required>
               <option value="" disabled>Choose the exam pattern…</option>
-              {patterns.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.version}) · +{Number(p.marks_correct)} / −{Number(p.marks_wrong)}</option>)}
+              {patterns.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.version}) · +{fmtMarks(p.marks_correct)} / −{fmtMarks(p.marks_wrong)}</option>)}
               <option value="none">No exam pattern (+1, no negative marking)</option>
             </select>
           </div>

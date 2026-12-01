@@ -64,6 +64,12 @@ test('batch, students from CSV (one bad row rejects the file), teacher account',
   S.teacher = (await request(app).post('/api/auth/login').send({ email: 'ravi@gill.in', password: 'password123' })).body.token;
   assert.equal((await request(app).post('/api/auth/change-password').set(auth(S.teacher)).send({ currentPassword: 'password123', newPassword: 'ravi-own-pass' })).status, 200);
   assert.equal((await request(app).post('/api/centre/staff').set(auth(S.teacher)).send({ name: 'Z', email: 'z@gill.in', password: 'password123' })).status, 403);
+  // A teacher only sees the batches they are ticked under Batch teachers (list, page and API).
+  assert.equal((await request(app).get('/api/centre/batches').set(auth(S.teacher))).body.batches.length, 0);
+  assert.equal((await request(app).get(`/api/centre/batches/${S.batch}`).set(auth(S.teacher))).status, 404);
+  assert.equal((await request(app).put(`/api/centre/batches/${S.batch}/teachers`).set(auth(S.owner)).send({ userIds: [t.body.user.id] })).status, 200);
+  assert.deepEqual((await request(app).get('/api/centre/batches').set(auth(S.teacher))).body.batches.map((b) => b.id), [S.batch]);
+  assert.equal((await request(app).get(`/api/centre/batches/${S.batch}`).set(auth(S.teacher))).status, 200);
 });
 
 test('question bank: CSV import (owner → approved), teacher question waits for approval', { skip }, async () => {
@@ -89,7 +95,7 @@ test('question bank: CSV import (owner → approved), teacher question waits for
 
 test('a test uses approved questions only and takes marks from the exam pattern', { skip }, async () => {
   const withDraft = await request(app).post('/api/tests').set(auth(S.teacher))
-    .send({ batchId: S.batch, title: 'x', kind: 'scheduled', questionIds: [S.draftQ] });
+    .send({ batchId: S.batch, title: 'Draft question check', kind: 'scheduled', questionIds: [S.draftQ] });
   assert.equal(withDraft.status, 400);
 
   const t = await request(app).post('/api/tests').set(auth(S.teacher))

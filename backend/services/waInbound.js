@@ -42,9 +42,13 @@ async function teacherCommand(centre, user, text) {
   const [word, arg] = text.trim().split(/\s+/, 2);
   const cmd = (word || '').toUpperCase();
   const c = centre.centre_id;
+  // A teacher only sees the tests of the batches they are ticked under Batch teachers.
+  const who = { kind: 'staff', role: user.role, user_id: user.id };
+  const onlyMine = user.role === 'teacher' ? user.id : null;
+  const mineSql = 'AND ($2::int IS NULL OR EXISTS (SELECT 1 FROM batch_teachers bt WHERE bt.batch_id = t.batch_id AND bt.user_id = $2))';
   const pickTest = async () => {
-    if (arg && /^\d+$/.test(arg)) return ownTest(c, arg);
-    const { rows } = await pool.query(`SELECT * FROM tests WHERE centre_id = $1 AND status <> 'draft' ORDER BY created_at DESC LIMIT 1`, [c]);
+    if (arg && /^\d+$/.test(arg)) return ownTest(c, arg, who);
+    const { rows } = await pool.query(`SELECT t.* FROM tests t WHERE t.centre_id = $1 AND t.status <> 'draft' ${mineSql} ORDER BY t.created_at DESC LIMIT 1`, [c, onlyMine]);
     if (!rows.length) throw Object.assign(new Error('No published tests yet.'), { status: 400 });
     return rows[0];
   };
@@ -55,7 +59,7 @@ async function teacherCommand(centre, user, text) {
               (SELECT count(*)::int FROM attempts a WHERE a.test_id = t.id AND a.submitted_at IS NOT NULL) AS done,
               (SELECT count(*)::int FROM batch_students bs JOIN students s ON s.id = bs.student_id
                 WHERE bs.batch_id = t.batch_id AND s.active AND (t.section IS NULL OR bs.section = t.section)) AS total
-         FROM tests t JOIN batches b ON b.id = t.batch_id WHERE t.centre_id = $1 ORDER BY t.created_at DESC LIMIT 8`, [c]);
+         FROM tests t JOIN batches b ON b.id = t.batch_id WHERE t.centre_id = $1 ${mineSql} ORDER BY t.created_at DESC LIMIT 8`, [c, onlyMine]);
     if (!rows.length) return 'No tests yet. Make one in the Waynur Competitive panel.';
     return `Latest tests:\n${rows.map((t) => `#${t.id} ${t.title} (${t.batch}${t.section ? ` · ${t.section}` : ''}) ${t.status}, ${t.done}/${t.total} done`).join('\n')}\n\nReply REPORT <number> for results.`;
   }
@@ -74,14 +78,14 @@ async function teacherCommand(centre, user, text) {
   }
   if (cmd === 'PUBLISH') {
     if (!arg) return 'Send PUBLISH with the test number, e.g. PUBLISH 12';
-    let test = await ownTest(c, arg);
+    let test = await ownTest(c, arg, who);
     if (test.status !== 'published') test = await setTestStatus(test, 'published');
     const r = await notifyTestOpen(test);
     return `#${test.id} is open. Link sent to ${r.sent} students${r.already ? ` (${r.already} already had it)` : ''}.`;
   }
   if (cmd === 'RETEST') {
     if (!arg) return 'Send RETEST with the original test number, e.g. RETEST 12';
-    const out = await createRetest(c, await ownTest(c, arg), user.id);
+    const out = await createRetest(c, await ownTest(c, arg, who), user.id);
     const test = await setTestStatus(out.test, 'published');
     const r = await notifyTestOpen(test);
     return `Re-test #${test.id} (${out.questions} fresh questions) is open and sent to ${r.sent} students. When they finish, open it in the panel to see if the plan worked.`;

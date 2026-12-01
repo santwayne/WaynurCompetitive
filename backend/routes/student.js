@@ -16,7 +16,8 @@ router.get('/tests', route(async (req, res) => {
   const { rows } = await pool.query(
     `SELECT t.id, t.title, t.kind, t.duration_min, t.marks_correct, t.marks_wrong, t.status, b.name AS batch,
             (SELECT count(*)::int FROM test_questions q WHERE q.test_id = t.id) AS questions,
-            a.started_at, a.submitted_at, a.score
+            a.started_at, a.submitted_at, a.score,
+            round((SELECT count(*) FROM test_questions q WHERE q.test_id = t.id) * t.marks_correct, 2) AS max_score
        FROM tests t JOIN batches b ON b.id = t.batch_id
        JOIN batch_students bs ON bs.batch_id = t.batch_id AND bs.student_id = $1 AND (t.section IS NULL OR bs.section = t.section)
        LEFT JOIN attempts a ON a.test_id = t.id AND a.student_id = $1
@@ -109,7 +110,9 @@ router.get('/tests/:id/result', route(async (req, res) => {
        LEFT JOIN responses r ON r.attempt_id = $2 AND r.question_id = q.id
       WHERE tq.test_id = $1 ORDER BY tq.position`, [test.id, a.rows[0].id]
   );
-  res.json({ test: { id: test.id, title: test.title }, score: a.rows[0].score, questions: rows });
+  const max = Math.round(rows.length * Number(test.marks_correct) * 100) / 100;
+  res.json({ test: { id: test.id, title: test.title, marks_correct: test.marks_correct, marks_wrong: test.marks_wrong },
+    score: a.rows[0].score, max_score: max, submitted_at: a.rows[0].submitted_at, questions: rows });
 }));
 
 // ── Practice sets (from the Loop) ────────────────────────────────────────

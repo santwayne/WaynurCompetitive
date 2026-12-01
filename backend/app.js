@@ -13,6 +13,10 @@ import classRoutes from './routes/classes.js';
 export function createApp() {
   const app = express();
   app.set('trust proxy', 1); // behind nginx: real client IP for the rate limits
+  // API answers are never cached (browser, app WebView or a proxy): a list
+  // must show an edit the moment it is saved.
+  app.set('etag', false);
+  app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
   const origins = (process.env.CORS_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
   app.use(cors(origins.length ? { origin: origins } : undefined));
   // CSV imports come as JSON strings. rawBody is kept for the WhatsApp

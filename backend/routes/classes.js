@@ -1,13 +1,17 @@
 import { Router } from 'express';
 import pool from '../config/db.js';
 import { requireAuth, requireLead, requireStaff } from '../middleware/auth.js';
-import { ownBatch } from './centre.js';
+import { isTeacher, ownBatch, ownStudent } from './centre.js';
 import { ensureTopic } from './syllabus.js';
 import { bad, intId, notFound, route, text } from '../services/util.js';
 import { readRegister, roster, saveAttendance, todayIST } from '../services/attendance.js';
 import { notifyAbsent } from '../services/notify.js';
 import { batchProgress, studentProgress, monthRange } from '../services/progress.js';
 import { approve, cancel, pendingFor } from '../services/approvals.js';
+import { draftClassPlan } from '../services/classPlanner.js';
+import { SAMPLE_SYLLABUS, sampleSyllabusText } from '../data/sampleSyllabus.js';
+
+export const PLAN_STATUSES = ['planned', 'in_progress', 'done', 'cancelled'];
 
 // What happens in class: the batch's syllabus, the date-wise class plan,
 // attendance (typed, or read from a photo of the paper register), and the
@@ -49,8 +53,13 @@ async function syllabusOf(batchId) {
   return { topics: rows, coverage: { done, total: rows.length, pct: rows.length ? Math.round((100 * done) / rows.length) : null } };
 }
 
+// GET /api/classes/sample-syllabus — a ready SSC CGL / CHSL syllabus to try Syllabus & classes with.
+router.get('/sample-syllabus', route(async (req, res) => {
+  res.json({ name: SAMPLE_SYLLABUS.name, text: sampleSyllabusText() });
+}));
+
 router.get('/batches/:id/syllabus', route(async (req, res) => {
-  const batch = await ownBatch(req.user.centre_id, req.params.id);
+  const batch = await ownBatch(req.user.centre_id, req.params.id, req.user);
   res.json(await syllabusOf(batch.id));
 }));
 
@@ -58,7 +67,7 @@ router.get('/batches/:id/syllabus', route(async (req, res) => {
 // Replaces the batch's list. New topics in `add` go into the centre's topic list too (same de-duplication as imports).
 // Owner / academic head only; teachers plan their classes from it.
 router.put('/batches/:id/syllabus', requireLead, route(async (req, res) => {
-  const batch = await ownBatch(req.user.centre_id, req.params.id);
+  const batch = await ownBatch(req.user.centre_id, req.params.id, req.user);
   const ids = Array.isArray(req.body.topicIds) ? req.body.topicIds.map((x) => intId(x, 'topic')) : [];
   let add = req.body.add ?? [];
   if (typeof add === 'string') {
@@ -102,18 +111,29 @@ const PLAN_SELECT = `
     LEFT JOIN topics t ON t.id = p.topic_id LEFT JOIN users u ON u.id = p.teacher_id`;
 
 router.get('/batches/:id/plans', route(async (req, res) => {
-  const batch = await ownBatch(req.user.centre_id, req.params.id);
+  const batch = await ownBatch(req.user.centre_id, req.params.id, req.user);
   const { rows } = await pool.query(`${PLAN_SELECT} WHERE p.batch_id = $1 ORDER BY p.class_date, p.id`, [batch.id]);
   res.json({ plans: rows });
 }));
 
-// The signed-in teacher's own classes, from today (or ?from=) for 14 days.
+// The signed-in teacher's schedule: classes in their batches (ticked under
+// Batch teachers) that are theirs or have no teacher yet, from a week ago
+// (?from=) to 30 days ahead (?to=), plus each batch's syllabus coverage.
 router.get('/plans/mine', route(async (req, res) => {
-  const from = req.query.from ? isoDate(req.query.from) : todayIST();
+  const today = todayIST();
+  const from = req.query.from ? isoDate(req.query.from) : (await pool.query('SELECT ($1::date - 7)::text AS d', [today])).rows[0].d;
+  const to = req.query.to ? isoDate(req.query.to) : (await pool.query('SELECT ($1::date + 30)::text AS d', [today])).rows[0].d;
+  const teacher = isTeacher(req.user);
   const { rows } = await pool.query(
-    `${PLAN_SELECT} WHERE p.centre_id = $1 AND p.teacher_id = $2 AND p.class_date BETWEEN $3::date AND $3::date + 14
-      ORDER BY p.class_date, b.name`, [req.user.centre_id, req.user.user_id, from]);
-  res.json({ plans: rows });
+    `${PLAN_SELECT} WHERE p.centre_id = $1 AND p.class_date BETWEEN $3::date AND $4::date
+        AND ${teacher
+    ? '(p.teacher_id = $2 OR p.teacher_id IS NULL) AND EXISTS (SELECT 1 FROM batch_teachers bt WHERE bt.batch_id = p.batch_id AND bt.user_id = $2)'
+    : 'p.teacher_id = $2'}
+      ORDER BY p.class_date, b.name, p.id`, [req.user.centre_id, req.user.user_id, from, to]);
+  const batchIds = [...new Set(rows.map((r) => r.batch_id))];
+  const coverage = {};
+  for (const id of batchIds) coverage[id] = (await syllabusOf(id)).coverage;
+  res.json({ from, to, today, plans: rows, coverage });
 }));
 
 async function planFields(req, batch, b, cur = null) {
@@ -130,20 +150,74 @@ async function planFields(req, batch, b, cur = null) {
     if (title) f.title = title;
   }
   if (b.status !== undefined) {
-    if (!['planned', 'done', 'cancelled'].includes(b.status)) throw bad('Status must be planned, done or cancelled');
+    if (b.status === 'completed') b.status = 'done';
+    if (!PLAN_STATUSES.includes(b.status)) throw bad('Status must be planned, in_progress, done (completed) or cancelled');
     f.status = b.status;
   }
   return f;
 }
 
 router.post('/batches/:id/plans', route(async (req, res) => {
-  const batch = await ownBatch(req.user.centre_id, req.params.id);
+  const batch = await ownBatch(req.user.centre_id, req.params.id, req.user);
   const f = await planFields(req, batch, req.body);
   const { rows } = await pool.query(
     `INSERT INTO class_plans (centre_id, batch_id, section, class_date, topic_id, title, notes, teacher_id, status, done_at, created_by)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, CASE WHEN $9 = 'done' THEN now() END, $10) RETURNING id`,
     [req.user.centre_id, batch.id, f.section, f.class_date, f.topic_id, f.title, f.notes, f.teacher_id, f.status || 'planned', req.user.user_id]);
   res.status(201).json({ plan: (await pool.query(`${PLAN_SELECT} WHERE p.id = $1`, [rows[0].id])).rows[0] });
+}));
+
+// POST /api/classes/batches/:id/plans/generate — { startDate?, weekdays?: [1..6], perDay?: 1, section?, teacherId?, includePlanned? }
+// A draft class plan from the batch syllabus (Claude when available). Nothing
+// is saved: the page shows it as an editable table and saves it with /plans/bulk.
+router.post('/batches/:id/plans/generate', route(async (req, res) => {
+  const batch = await ownBatch(req.user.centre_id, req.params.id, req.user);
+  const b = req.body || {};
+  const start = b.startDate ? isoDate(b.startDate, 'Start date') : todayIST();
+  const weekdays = Array.isArray(b.weekdays) ? [...new Set(b.weekdays.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))] : [1, 2, 3, 4, 5, 6];
+  if (!weekdays.length) throw bad('Pick at least one teaching day');
+  const perDay = Math.min(6, Math.max(1, Math.round(Number(b.perDay) || 1)));
+  const section = sectionOf(batch, b.section);
+  const syl = await syllabusOf(batch.id);
+  if (!syl.topics.length) throw bad('Upload the syllabus first');
+  const todo = syl.topics.filter((t) => !t.covered_on && (b.includePlanned || !t.planned_on));
+  if (!todo.length) throw bad('Every syllabus topic is already covered or planned. Tick "include planned topics" to plan them again.');
+  const draft = await draftClassPlan(req.user.centre_id, { batchName: batch.name, topics: todo, start, weekdays, perDay });
+  const teacherId = b.teacherId ? await ownStaff(req.user.centre_id, b.teacherId) : (isTeacher(req.user) ? req.user.user_id : null);
+  res.json({ ...draft, section, teacher_id: teacherId, skipped: syl.topics.length - todo.length });
+}));
+
+// POST /api/classes/batches/:id/plans/bulk — { plans: [{ classDate, topicId?, title?, notes?, section?, teacherId?, status? }] }
+// Saves the edited table in one go (all or nothing; a bad row names its row number).
+router.post('/batches/:id/plans/bulk', route(async (req, res) => {
+  const batch = await ownBatch(req.user.centre_id, req.params.id, req.user);
+  const list = Array.isArray(req.body.plans) ? req.body.plans : [];
+  if (!list.length) throw bad('The plan has no classes');
+  if (list.length > 400) throw bad('Up to 400 classes at a time');
+  const rows = [];
+  for (const [i, p] of list.entries()) {
+    try { rows.push(await planFields(req, batch, p)); } catch (err) { throw bad(`Row ${i + 1}: ${err.message}`); }
+  }
+  const client = await pool.connect();
+  const ids = [];
+  try {
+    await client.query('BEGIN');
+    for (const f of rows) {
+      const r = await client.query(
+        `INSERT INTO class_plans (centre_id, batch_id, section, class_date, topic_id, title, notes, teacher_id, status, done_at, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, CASE WHEN $9 = 'done' THEN now() END, $10) RETURNING id`,
+        [req.user.centre_id, batch.id, f.section, f.class_date, f.topic_id, f.title, f.notes, f.teacher_id, f.status || 'planned', req.user.user_id]);
+      ids.push(r.rows[0].id);
+    }
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+  const { rows: plans } = await pool.query(`${PLAN_SELECT} WHERE p.id = ANY($1::int[]) ORDER BY p.class_date, p.id`, [ids]);
+  res.status(201).json({ created: plans.length, plans, coverage: (await syllabusOf(batch.id)).coverage });
 }));
 
 async function ownPlan(centreId, id) {
@@ -155,18 +229,19 @@ async function ownPlan(centreId, id) {
 // PATCH /api/classes/plans/:id — any of { classDate, section, topicId, title, notes, teacherId, status }
 router.patch('/plans/:id', route(async (req, res) => {
   const cur = await ownPlan(req.user.centre_id, req.params.id);
-  const batch = await ownBatch(req.user.centre_id, cur.batch_id);
+  const batch = await ownBatch(req.user.centre_id, cur.batch_id, req.user);
   const f = await planFields(req, batch, req.body, cur);
   const keys = Object.keys(f);
   if (!keys.length) throw bad('Nothing to change');
   const sets = keys.map((k, i) => `${k} = $${i + 2}`);
   if (f.status) sets.push(`done_at = CASE WHEN $${keys.indexOf('status') + 2} = 'done' THEN COALESCE(done_at, now()) ELSE NULL END`);
   await pool.query(`UPDATE class_plans SET ${sets.join(', ')} WHERE id = $1`, [cur.id, ...keys.map((k) => f[k])]);
-  res.json({ plan: (await pool.query(`${PLAN_SELECT} WHERE p.id = $1`, [cur.id])).rows[0] });
+  res.json({ plan: (await pool.query(`${PLAN_SELECT} WHERE p.id = $1`, [cur.id])).rows[0], coverage: (await syllabusOf(batch.id)).coverage });
 }));
 
 router.delete('/plans/:id', route(async (req, res) => {
   const cur = await ownPlan(req.user.centre_id, req.params.id);
+  await ownBatch(req.user.centre_id, cur.batch_id, req.user);
   await pool.query('DELETE FROM class_plans WHERE id = $1', [cur.id]);
   res.json({ ok: true });
 }));
@@ -174,7 +249,7 @@ router.delete('/plans/:id', route(async (req, res) => {
 // ── Attendance ───────────────────────────────────────────────────────────
 // GET /api/classes/batches/:id/attendance?date=2026-12-01&section=Morning
 router.get('/batches/:id/attendance', route(async (req, res) => {
-  const batch = await ownBatch(req.user.centre_id, req.params.id);
+  const batch = await ownBatch(req.user.centre_id, req.params.id, req.user);
   const date = req.query.date ? isoDate(req.query.date) : todayIST();
   const section = sectionOf(batch, req.query.section);
   const students = await roster(batch.id, section);
@@ -196,7 +271,7 @@ router.get('/batches/:id/attendance', route(async (req, res) => {
 // saved: the teacher checks the ticks, then saves. The photo is not stored.
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 router.post('/batches/:id/attendance/read-photo', route(async (req, res) => {
-  const batch = await ownBatch(req.user.centre_id, req.params.id);
+  const batch = await ownBatch(req.user.centre_id, req.params.id, req.user);
   const section = sectionOf(batch, req.body.section);
   const mediaType = IMAGE_TYPES.includes(req.body.mediaType) ? req.body.mediaType : 'image/jpeg';
   const image = String(req.body.image || '').replace(/^data:image\/[a-z]+;base64,/, '');
@@ -211,7 +286,7 @@ router.post('/batches/:id/attendance/read-photo', route(async (req, res) => {
 // saving has checked the list, so the parents of absent students are messaged
 // now (once per student per day).
 router.put('/batches/:id/attendance', route(async (req, res) => {
-  const batch = await ownBatch(req.user.centre_id, req.params.id);
+  const batch = await ownBatch(req.user.centre_id, req.params.id, req.user);
   const r = await saveAttendance({
     centreId: req.user.centre_id, batch, section: sectionOf(batch, req.body.section), date: isoDate(req.body.date),
     absentIds: (Array.isArray(req.body.absentIds) ? req.body.absentIds : []).map((x) => intId(x, 'student')),
@@ -228,8 +303,9 @@ router.put('/batches/:id/attendance', route(async (req, res) => {
 
 // POST /api/classes/attendance/:sessionId/notify — message the parents of that day's absent students.
 router.post('/attendance/:sessionId/notify', route(async (req, res) => {
-  const s = await pool.query('SELECT id FROM attendance_sessions WHERE id = $1 AND centre_id = $2', [intId(req.params.sessionId, 'attendance'), req.user.centre_id]);
+  const s = await pool.query('SELECT id, batch_id FROM attendance_sessions WHERE id = $1 AND centre_id = $2', [intId(req.params.sessionId, 'attendance'), req.user.centre_id]);
   if (!s.rowCount) throw notFound('Attendance not found');
+  await ownBatch(req.user.centre_id, s.rows[0].batch_id, req.user);
   const sent = await notifyAbsent(s.rows[0].id);
   await pool.query('UPDATE attendance_sessions SET sent_at = now() WHERE id = $1', [s.rows[0].id]);
   await pool.query(`UPDATE approvals SET status = 'approved', decided_by = $2, decided_at = now() WHERE session_id = $1 AND status = 'pending'`, [s.rows[0].id, req.user.user_id]);
@@ -241,7 +317,7 @@ router.post('/attendance/:sessionId/notify', route(async (req, res) => {
 // batch teacher for OK; nobody presses anything. These routes show it.
 // GET /api/classes/batches/:id/progress?month=2026-11
 router.get('/batches/:id/progress', route(async (req, res) => {
-  const batch = await ownBatch(req.user.centre_id, req.params.id);
+  const batch = await ownBatch(req.user.centre_id, req.params.id, req.user);
   const range = monthRange(req.query.month);
   const approval = (await pool.query(
     `SELECT a.id, a.status, a.payload, a.result, a.created_at, a.decided_at, u.name AS decided_by
@@ -252,10 +328,8 @@ router.get('/batches/:id/progress', route(async (req, res) => {
 
 // GET /api/classes/students/:id/progress?batchId=3&month=2026-11 (no month = since joining)
 router.get('/students/:id/progress', route(async (req, res) => {
-  const id = intId(req.params.id, 'student');
-  const st = await pool.query('SELECT id FROM students WHERE id = $1 AND centre_id = $2', [id, req.user.centre_id]);
-  if (!st.rowCount) throw notFound('Student not found');
-  const batch = req.query.batchId ? await ownBatch(req.user.centre_id, req.query.batchId) : null;
+  const { id } = await ownStudent(req.user, req.params.id);
+  const batch = req.query.batchId ? await ownBatch(req.user.centre_id, req.query.batchId, req.user) : null;
   const range = req.query.month ? monthRange(req.query.month) : { from: '2000-01-01', to: todayIST(), label: 'All time' };
   res.json({ ...range, ...(await studentProgress(req.user.centre_id, id, { batch, ...range })) });
 }));

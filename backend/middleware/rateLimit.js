@@ -11,6 +11,17 @@ export const loginLimiter = rateLimit({
   message: { error: 'Too many login attempts — please wait a few minutes and try again.' },
 });
 
+// WhatsApp links: a whole class on the centre's Wi-Fi opens the new test at
+// the same moment, all from one IP, so this is far looser than the password
+// login limit. A link is a long signed token, so guessing is not a risk.
+export const magicLinkLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many people opened links from this network just now. Wait a minute and tap the link again.' },
+});
+
 // Onboarding (school/account creation) is cheaper to abuse for spam/DoS
 // than login, but still worth capping per IP.
 export const onboardingLimiter = rateLimit({

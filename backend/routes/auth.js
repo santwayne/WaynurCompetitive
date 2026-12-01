@@ -1,9 +1,9 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import pool from '../config/db.js';
-import { loginLimiter, onboardingLimiter } from '../middleware/rateLimit.js';
+import { loginLimiter, magicLinkLimiter, onboardingLimiter } from '../middleware/rateLimit.js';
 import crypto from 'crypto';
-import { centreBlock, requireAuth, signToken, verifyMagic } from '../middleware/auth.js';
+import { MagicLinkError, centreBlock, requireAuth, signToken, verifyMagic } from '../middleware/auth.js';
 import { sendLogged } from '../services/whatsapp.js';
 import { bad, normalizePhone, route, text } from '../services/util.js';
 
@@ -172,20 +172,69 @@ router.post('/student-otp/verify', loginLimiter, route(async (req, res) => {
 }));
 
 // POST /api/auth/magic { token } — a WhatsApp link → a student session + where to go.
-router.post('/magic', loginLimiter, route(async (req, res) => {
+// Every failure is logged with its exact reason (server log, "[magic]") and
+// gets its own message; only a link that is really past its time says "expired".
+const NEW_LINK = 'Send any message to your centre on WhatsApp to get a fresh link, or log in with your mobile number.';
+const MAGIC_FAIL = {
+  expired: (e) => `This link has expired (links work for 3 days${e?.expiredAt ? `; this one ended ${e.expiredAt.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' })}` : ''}). ${NEW_LINK}`,
+  bad_signature: () => `This link is not valid for this app. It may have been changed when it was copied. ${NEW_LINK}`,
+  malformed: () => `This link is incomplete. Tap it straight from the WhatsApp message instead of copying it. ${NEW_LINK}`,
+  not_a_link: () => `This is not a student login link. ${NEW_LINK}`,
+  student_not_found: () => 'We could not find this student at the centre any more. Please ask the centre.',
+  student_inactive: () => 'This student account is not active at the centre (marked as left). Please ask the centre.',
+};
+async function magicFail(res, reason, info = {}, err = null) {
+  const ua = String(info.ua || '').slice(0, 120);
+  console.warn(`[magic] login link refused: ${reason}${err?.message ? ` (${err.message})` : ''}`
+    + `${info.student_id ? ` student=${info.student_id}` : ''}${info.centre_id ? ` centre=${info.centre_id}` : ''}${info.path ? ` path=${info.path}` : ''}`
+    + `${err?.issuedAt ? ` issued=${err.issuedAt.toISOString()}` : ''}${err?.expiredAt ? ` expired=${err.expiredAt.toISOString()}` : ''} ua="${ua}"`);
+  // The centre's student login page, so the student can still get in with their number.
+  const centreCode = Number.isInteger(info.centre_id)
+    ? (await pool.query(`SELECT code FROM centres WHERE id = $1 AND status = 'active'`, [info.centre_id])).rows[0]?.code ?? null : null;
+  return res.status(reason.startsWith('student') ? 403 : 401).json({ error: MAGIC_FAIL[reason](err), reason, centre_code: reason === 'bad_signature' ? null : centreCode });
+}
+
+router.post('/magic', magicLinkLimiter, route(async (req, res) => {
+  const ua = req.get('user-agent');
   let p;
-  try { p = verifyMagic(req.body.token); } catch { return res.status(401).json({ error: 'This link has expired. Ask for a new one by sending any message to your centre on WhatsApp.' }); }
+  try {
+    p = verifyMagic(req.body.token);
+  } catch (err) {
+    if (!(err instanceof MagicLinkError)) throw err;
+    return magicFail(res, err.reason, { ua, ...(err.payload || {}) }, err);
+  }
+  const info = { ua, student_id: p.student_id, centre_id: p.centre_id, path: p.path };
   const blocked = await centreBlock(p.centre_id);
-  if (blocked) return res.status(403).json({ error: blocked });
+  if (blocked) {
+    console.warn(`[magic] login link refused: centre_blocked centre=${p.centre_id} student=${p.student_id}`);
+    return res.status(403).json({ error: blocked, reason: 'centre_blocked' });
+  }
   const s = (await pool.query(
-    `SELECT s.id, s.name, c.id AS centre_id, c.name AS centre_name, c.code AS centre_code FROM students s JOIN centres c ON c.id = s.centre_id
-      WHERE s.id = $1 AND s.centre_id = $2 AND s.active`, [p.student_id, p.centre_id])).rows[0];
-  if (!s) return res.status(401).json({ error: 'This account is not active' });
-  const path = /^\/(test|practice|result)\/\d+$/.test(p.path || '') ? p.path : '/';
+    `SELECT s.id, s.name, s.active, c.id AS centre_id, c.name AS centre_name, c.code AS centre_code FROM students s JOIN centres c ON c.id = s.centre_id
+      WHERE s.id = $1 AND s.centre_id = $2`, [p.student_id, p.centre_id])).rows[0];
+  if (!s) return magicFail(res, 'student_not_found', info);
+  if (!s.active) return magicFail(res, 'student_inactive', info);
+  let path = /^\/(test|practice|result)\/\d+$/.test(p.path || '') ? p.path : '/';
+  // A link to a test: the student still logs in, but a removed, closed or
+  // already-finished test says so instead of failing (and is never "expired").
+  let notice = null;
+  const m = path.match(/^\/test\/(\d+)$/);
+  if (m) {
+    const t = (await pool.query(
+      `SELECT t.id, t.title, t.status, a.submitted_at FROM tests t
+         JOIN batch_students bs ON bs.batch_id = t.batch_id AND bs.student_id = $2 AND (t.section IS NULL OR bs.section = t.section)
+         LEFT JOIN attempts a ON a.test_id = t.id AND a.student_id = $2
+        WHERE t.id = $1 AND t.centre_id = $3 AND t.mode = 'online'`, [Number(m[1]), s.id, s.centre_id])).rows[0];
+    if (!t) { notice = 'That test was removed, or it is not for your batch any more. Here are your open tests.'; path = '/'; }
+    else if (t.submitted_at) { notice = `You have already submitted "${t.title}". Here are your answers.`; path = `/result/${t.id}`; }
+    else if (t.status !== 'published') { notice = `"${t.title}" is closed now, so it cannot be started. Ask your teacher if you missed it.`; path = '/'; }
+    if (notice) console.info(`[magic] link opened for a test that is not open: student=${s.id} test=${m[1]} -> ${path}`);
+  }
   res.json({
     token: signToken({ kind: 'student', student_id: s.id, centre_id: s.centre_id }),
     student: { id: s.id, name: s.name, centre: { id: s.centre_id, name: s.centre_name, code: s.centre_code } },
     path,
+    notice,
   });
 }));
 

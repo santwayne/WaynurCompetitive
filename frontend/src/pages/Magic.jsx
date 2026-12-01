@@ -7,19 +7,27 @@ import { ErrorNote } from '../components/ui.jsx';
 export default function Magic() {
   const { token } = useParams();
   const [error, setError] = useState(null);
+  const [notice, setNotice] = useState(null);
   useEffect(() => {
+    // The login happens here (a POST from this page), never on the GET of the
+    // link, so WhatsApp / iPhone link previews cannot use the link up.
     api('/auth/magic', { method: 'POST', body: { token } })
       .then((d) => {
         setSession({ token: d.token, kind: 'student', name: d.student.name, centre: d.student.centre.name, centreId: d.student.centre.id, centreCode: d.student.centre.code });
-        window.location.replace(d.path || '/');
+        if (d.notice) setNotice({ text: d.notice, path: d.path || '/' });
+        else window.location.replace(d.path || '/');
       })
-      .catch((e) => setError(e.message));
+      .catch((e) => setError({ text: e.message, login: e.data?.centre_code ? `/s/${e.data.centre_code}` : null }));
   }, [token]);
   return (
     <main className="flex min-h-screen items-center justify-center px-4">
       <div className="card w-full max-w-sm space-y-3">
         <div className="font-display text-xl font-semibold text-terracotta">Waynur <span className="text-ink">Competitive</span></div>
-        {error ? <ErrorNote error={error} /> : <p className="text-sm text-ink-soft">Opening…</p>}
+        {error ? (
+          <><ErrorNote error={error.text} />{error.login && <a className="text-sm font-semibold text-terracotta" href={error.login}>Log in with your mobile number</a>}</>
+        ) : notice ? (
+          <><p className="text-sm">{notice.text}</p><button className="btn-primary" onClick={() => window.location.replace(notice.path)}>Continue</button></>
+        ) : <p className="text-sm text-ink-soft">Opening…</p>}
       </div>
     </main>
   );
