@@ -43,6 +43,27 @@ export const TEMPLATES = {
     example: ['Mr Gill', 'Aman Gill', 'Gill Academy', 'SSC CGL Morning'],
     sentTo: "The student's parent, when the centre adds the student with a parent number (or adds/changes the parent number later)",
   },
+  absent_parent: {
+    name: 'wc_absent_parent',
+    category: 'UTILITY',
+    body: '{{1}}: {{2}} was absent from the {{3}} class on {{4}}. If this is not right, please contact the centre.',
+    example: ['Gill Academy', 'Aman Gill', 'SSC CGL Morning', '1 Dec 2026'],
+    sentTo: "The parent of each absent student, when the teacher saves the day's attendance and presses Send",
+  },
+  progress_report: {
+    name: 'wc_progress_report',
+    category: 'UTILITY',
+    body: 'Progress report from {{1}} for {{2}} ({{3}}). Attendance: {{4}}. Tests: {{5}}. Teacher\'s note: {{6}} Reply REPORT any time to see the latest results.',
+    example: ['Gill Academy', 'Aman Gill', 'November 2026', '18 of 20 classes (90%)', '4 tests, average 62%', 'Good progress in Reasoning; needs more practice in Time & Work.'],
+    sentTo: "Each student's parent, after the batch teacher says OK to the monthly report (made automatically on the 1st of every month)",
+  },
+  teacher_approval: {
+    name: 'wc_teacher_approval',
+    category: 'UTILITY',
+    body: '{{1}}: {{2}} is ready for parents. {{3}} Reply OK {{4}} to send it, or NO {{4}} to stop it.',
+    example: ['Gill Academy', 'The November 2026 progress report for SSC CGL Morning (28 students)', 'Average attendance 86%, average test score 61%. See it: https://competitive.waynur.com/batch/3/progress?month=2026-11', '15'],
+    sentTo: 'The batch teacher (or the owner if the batch has no teacher) on the 1st of every month; parents get the report only after OK',
+  },
   otp: {
     name: 'wc_login_otp',
     category: 'AUTHENTICATION',

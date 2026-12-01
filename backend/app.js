@@ -7,6 +7,7 @@ import testRoutes from './routes/tests.js';
 import studentRoutes from './routes/student.js';
 import adminRoutes from './routes/admin.js';
 import whatsappRoutes from './routes/whatsapp.js';
+import classRoutes from './routes/classes.js';
 
 // The Express app without listen(), so tests can drive it directly.
 export function createApp() {
@@ -16,7 +17,10 @@ export function createApp() {
   app.use(cors(origins.length ? { origin: origins } : undefined));
   // CSV imports come as JSON strings. rawBody is kept for the WhatsApp
   // webhook signature check (Meta signs the exact bytes).
-  app.use(express.json({ limit: '2mb', verify: (req, res, buf) => { if (req.originalUrl.startsWith('/api/whatsapp/')) req.rawBody = buf; } }));
+  // A register photo (attendance) can be up to ~6 MB as base64; everything else 2 MB.
+  const bigJson = express.json({ limit: '8mb' });
+  const json = express.json({ limit: '2mb', verify: (req, res, buf) => { if (req.originalUrl.startsWith('/api/whatsapp/')) req.rawBody = buf; } });
+  app.use((req, res, next) => (/\/attendance\/read-photo$/.test(req.path) ? bigJson : json)(req, res, next));
 
   app.get('/api/health', (req, res) => res.json({ ok: true }));
   app.use('/api/auth', authRoutes);
@@ -26,6 +30,7 @@ export function createApp() {
   app.use('/api/student', studentRoutes);
   app.use('/api/admin', adminRoutes);
   app.use('/api/whatsapp', whatsappRoutes);
+  app.use('/api/classes', classRoutes);
 
   app.use((req, res) => res.status(404).json({ error: 'Not found' }));
   // eslint-disable-next-line no-unused-vars

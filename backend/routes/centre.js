@@ -146,7 +146,7 @@ router.patch('/batches/:id', requireLead, route(async (req, res) => {
 
 router.get('/batches/:id', route(async (req, res) => {
   const batch = await ownBatch(req.user.centre_id, req.params.id);
-  const [students, tests] = await Promise.all([
+  const [students, tests, teachers] = await Promise.all([
     pool.query(
       `SELECT s.id, s.name, s.phone, s.roll_no, s.parent_name, s.parent_phone, s.active, bs.section FROM batch_students bs JOIN students s ON s.id = bs.student_id
         WHERE bs.batch_id = $1 ORDER BY s.active DESC, s.name`, [batch.id]),
@@ -155,8 +155,28 @@ router.get('/batches/:id', route(async (req, res) => {
               (SELECT count(*)::int FROM attempts a WHERE a.test_id = t.id AND a.submitted_at IS NOT NULL) AS submitted,
               (SELECT count(*)::int FROM test_questions q WHERE q.test_id = t.id) AS questions
          FROM tests t WHERE t.batch_id = $1 ORDER BY t.created_at DESC`, [batch.id]),
+    pool.query(`SELECT u.id, u.name, u.role, u.phone IS NOT NULL AS has_whatsapp FROM batch_teachers bt JOIN users u ON u.id = bt.user_id
+                 WHERE bt.batch_id = $1 AND u.active ORDER BY u.name`, [batch.id]),
   ]);
-  res.json({ batch, students: students.rows, tests: tests.rows });
+  res.json({ batch, students: students.rows, tests: tests.rows, teachers: teachers.rows });
+}));
+
+// PUT /api/centre/batches/:id/teachers — { userIds: [..] }. The batch teachers
+// approve (on WhatsApp or in the panel) what goes to parents: the absent list
+// and the monthly progress report. No teacher = the owner approves.
+router.put('/batches/:id/teachers', requireLead, route(async (req, res) => {
+  const batch = await ownBatch(req.user.centre_id, req.params.id);
+  const ids = [...new Set((Array.isArray(req.body.userIds) ? req.body.userIds : []).map((x) => intId(x, 'teacher')))];
+  if (ids.length) {
+    const ok = await pool.query('SELECT count(*)::int AS n FROM users WHERE centre_id = $1 AND active AND id = ANY($2::int[])', [req.user.centre_id, ids]);
+    if (ok.rows[0].n !== ids.length) throw bad('Pick teachers from your team');
+  }
+  await pool.query('DELETE FROM batch_teachers WHERE batch_id = $1', [batch.id]);
+  for (const id of ids) await pool.query('INSERT INTO batch_teachers (batch_id, user_id) VALUES ($1,$2)', [batch.id, id]);
+  const { rows } = await pool.query(
+    `SELECT u.id, u.name, u.role, u.phone IS NOT NULL AS has_whatsapp FROM batch_teachers bt JOIN users u ON u.id = bt.user_id
+      WHERE bt.batch_id = $1 ORDER BY u.name`, [batch.id]);
+  res.json({ teachers: rows });
 }));
 
 // ── Students ─────────────────────────────────────────────────────────────

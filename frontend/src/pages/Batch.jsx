@@ -140,6 +140,39 @@ function SectionsEdit({ batch, onDone }) {
   );
 }
 
+// Batch teachers: they approve (on WhatsApp or here) what goes to parents,
+// i.e. the absent list and the monthly progress report.
+function TeachersEdit({ batch, teachers, onDone }) {
+  const [staff] = useApi(() => api('/centre/staff'));
+  const [sel, setSel] = useState(teachers.map((t) => t.id));
+  const [err, setErr] = useState(null);
+  const [ok, setOk] = useState(false);
+  if (!staff) return null;
+  const toggle = (uid) => { setOk(false); setSel(sel.includes(uid) ? sel.filter((x) => x !== uid) : [...sel, uid]); };
+  async function save() {
+    setErr(null); setOk(false);
+    try { await api(`/centre/batches/${batch.id}/teachers`, { method: 'PUT', body: { userIds: sel } }); setOk(true); onDone(); }
+    catch (x) { setErr(x.message); }
+  }
+  return (
+    <div className="space-y-2 text-sm">
+      <div className="text-ink-soft">Batch teachers (they approve absent messages and the monthly progress report on WhatsApp)</div>
+      <div className="flex flex-wrap gap-2">
+        {staff.staff.filter((u) => u.active).map((u) => (
+          <label key={u.id} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2 py-1 ${sel.includes(u.id) ? 'border-terracotta bg-secondary' : 'border-border'}`}>
+            <input type="checkbox" checked={sel.includes(u.id)} onChange={() => toggle(u.id)} />{u.name}
+          </label>
+        ))}
+        <button className="btn-ghost px-3 py-1" onClick={save}>Save</button>
+        {ok && <span className="self-center text-green-700">Saved.</span>}
+      </div>
+      {teachers.some((t) => !t.has_whatsapp) && <p className="text-xs text-destructive">{teachers.filter((t) => !t.has_whatsapp).map((t) => t.name).join(', ')}: no WhatsApp number saved under Team, so they can only approve in the panel.</p>}
+      {!teachers.length && <p className="text-xs text-ink-soft">No teacher set: the owner approves.</p>}
+      <ErrorNote error={err} />
+    </div>
+  );
+}
+
 export default function Batch() {
   const { id } = useParams();
   const lead = ['owner', 'academic_head'].includes(getSession().role);
@@ -173,7 +206,7 @@ export default function Batch() {
   }
   if (error) return <ErrorNote error={error} />;
   if (!data) return <Loading />;
-  const [{ batch, students, tests }, { batches }, { patterns }] = data;
+  const [{ batch, students, tests, teachers }, { batches }, { patterns }] = data;
   const sections = batch.sections || [];
   const active = students.filter((s) => s.active);
   const otherBatches = batches.filter((b) => b.id !== batch.id);
@@ -183,13 +216,19 @@ export default function Batch() {
         <div><Link to="/" className="text-sm text-ink-soft">← Batches</Link><h1 className="h1">{batch.name}</h1>
           {!batch.exam_pattern_id && <p className="text-sm font-semibold text-destructive">No exam pattern set: tests get no negative marking.</p>}
         </div>
-        <Link to={`/batch/${id}/new-test`} className="btn-primary">New test</Link>
+        <div className="flex flex-wrap gap-2">
+          <Link to={`/batch/${id}/syllabus`} className="btn-ghost">Syllabus & classes</Link>
+          <Link to={`/batch/${id}/attendance`} className="btn-ghost">Attendance</Link>
+          <Link to={`/batch/${id}/progress`} className="btn-ghost">Progress report</Link>
+          <Link to={`/batch/${id}/new-test`} className="btn-primary">New test</Link>
+        </div>
       </div>
 
       {lead && (
         <section className="card space-y-4">
           <PatternEdit key={batch.exam_pattern_id ?? 'none'} batch={batch} patterns={patterns} onDone={reload} />
           <div className="border-t border-border pt-4"><SectionsEdit key={sections.join('|')} batch={batch} onDone={reload} /></div>
+          <div className="border-t border-border pt-4"><TeachersEdit key={teachers.map((t) => t.id).join('|')} batch={batch} teachers={teachers} onDone={reload} /></div>
         </section>
       )}
 

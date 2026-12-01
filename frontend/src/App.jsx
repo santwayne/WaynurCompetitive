@@ -7,6 +7,9 @@ import Signup from './pages/Signup.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import Batch from './pages/Batch.jsx';
 import NewTest from './pages/NewTest.jsx';
+import BatchSyllabus from './pages/BatchSyllabus.jsx';
+import BatchAttendance from './pages/BatchAttendance.jsx';
+import BatchProgress from './pages/BatchProgress.jsx';
 import TestPage from './pages/TestPage.jsx';
 import Questions from './pages/Questions.jsx';
 import Patterns from './pages/Patterns.jsx';
@@ -120,6 +123,9 @@ export default function App() {
         <Route path="/" element={<Dashboard />} />
         <Route path="/batch/:id" element={<Batch />} />
         <Route path="/batch/:id/new-test" element={<NewTest />} />
+        <Route path="/batch/:id/syllabus" element={<BatchSyllabus />} />
+        <Route path="/batch/:id/attendance" element={<BatchAttendance />} />
+        <Route path="/batch/:id/progress" element={<BatchProgress />} />
         <Route path="/tests/:id" element={<TestPage />} />
         <Route path="/questions" element={<Questions />} />
         <Route path="/patterns" element={<Patterns />} />

@@ -20,14 +20,20 @@ A batch can have **sections** (e.g. Morning / Evening, A / B). Each student sits
 
 A single database serves many centres. Every query is scoped by the `centre_id` in the signed-in token, never by a value from the request.
 
+## Syllabus, classes, attendance, progress
+- **Syllabus**: the owner / academic head uploads each batch's topics in teaching order (Batch → Syllabus & classes). Teachers plan date-wise classes from it and mark them done; done classes count as covered.
+- **Batch teachers** (Batch page): they approve what goes to parents. No teacher set = the owner approves.
+- **Attendance**: tick absent students in the panel, or read them from a photo of the paper register (Claude, AI plan). On WhatsApp a teacher just sends the photo to the centre's number; the bot asks which batch if needed, replies with the absent list, and parents of absent students get `wc_absent_parent` only after the teacher replies **OK** (`ABSENT 4,7` / `NONE` corrects the list). Photos are never stored.
+- **Progress report**: made automatically from 10:00 IST on the 1st of every month for last month (retried to the 5th; `PROGRESS_REPORTS=off` disables), with a short note per student written by Claude (plain note without AI). It goes to the batch teacher (`wc_teacher_approval`); parents get `wc_progress_report` only after **OK** (WhatsApp or panel). One report per batch per month.
+
 ## WhatsApp-first (same model as Waynur)
 Each centre sends from its own WhatsApp Business number, connected by the Waynur team from the Super Admin panel (token stored encrypted). Nothing needs a password for daily use:
 
 | Who | Gets on WhatsApp | Can send |
 |---|---|---|
 | Student | a link that opens each new test, and their practice set (links log them in, 72 h) | any message → their open tests and practice; login code (`wc_login_otp`) |
-| Parent | a welcome when the centre adds the student with a parent number (`wc_parent_welcome`), then score and weak topics after every test | `REPORT` → latest results |
-| Teacher (number saved under Team) | summary + re-teach list when the next-class plan is made | `TESTS`, `REPORT 12`, `PLAN 12`, `PUBLISH 12`, `RETEST 12` |
+| Parent | a welcome when the student is added (`wc_parent_welcome`), score and weak topics after every test, an absent message (after the teacher's OK), the monthly progress report (after the teacher's OK) | `REPORT` → latest results |
+| Teacher (number saved under Team) | summary + re-teach list when the next-class plan is made; the monthly progress report to approve | `TESTS`, `REPORT 12`, `PLAN 12`, `PUBLISH 12`, `RETEST 12`, a register photo, `ABSENT 4,7`, `NONE`, `OK 15`, `NO 15`, `CLASSES` |
 
 Every message is logged (`whatsapp_messages`) and sent at most once per person. Without a connection, messages are logged as *skipped*. Templates to create in Meta are in `backend/services/waTemplates.js` and on the Super Admin → WhatsApp set-up page. Webhook: `https://<domain>/api/whatsapp/webhook` (needs `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`).
 

@@ -139,3 +139,28 @@ export async function dispatch(fn, what) {
   const run = Promise.resolve().then(fn).catch((err) => console.error(`[notify] ${what} failed:`, err.message));
   if (process.env.NOTIFY_SYNC === '1') await run;
 }
+
+const dayLabel = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+/** Parents of the students marked absent in one attendance register (once per student per day). */
+export async function notifyAbsent(sessionId) {
+  const { rows } = await pool.query(
+    `SELECT a.id AS session_id, a.centre_id, to_char(a.class_date, 'YYYY-MM-DD') AS day, a.section, b.name AS batch,
+            s.id, s.name, s.parent_phone
+       FROM attendance_sessions a JOIN batches b ON b.id = a.batch_id
+       JOIN attendance x ON x.session_id = a.id AND NOT x.present JOIN students s ON s.id = x.student_id
+      WHERE a.id = $1 AND s.active ORDER BY s.id`, [sessionId]);
+  if (!rows.length) return tally([]);
+  const name = await centreName(rows[0].centre_id);
+  const results = [];
+  for (const r of rows) {
+    if (!r.parent_phone) { results.push('no_number'); continue; }
+    results.push(await sendLogged({
+      centreId: r.centre_id, phone: r.parent_phone, kind: 'absent', refType: `attendance:${r.session_id}`, refId: r.id,
+      template: 'absent_parent', params: [name, r.name, r.section ? `${r.batch} (${r.section})` : r.batch, dayLabel(r.day)],
+    }));
+  }
+  return tally(results);
+}
+
+export { tally, centreName };

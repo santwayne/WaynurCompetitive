@@ -50,6 +50,23 @@ async function graph(path, { method = 'GET', token, body } = {}) {
   return data;
 }
 
+/**
+ * Downloads a photo someone sent to the centre's number (msg.image.id).
+ * Returns { base64, mimeType } or throws. Meta's media URLs need the token too.
+ */
+export async function downloadMedia(centreId, mediaId) {
+  const creds = await getCentreWhatsApp(centreId);
+  if (!creds) throw new Error('WhatsApp is not connected for this centre');
+  if (!/^\d{5,40}$/.test(String(mediaId || ''))) throw new Error('Bad media id');
+  const meta = await graph(encodeURIComponent(mediaId), { token: creds.accessToken });
+  if (!meta.url) throw new Error('Meta did not return a download link');
+  const res = await fetch(meta.url, { headers: { Authorization: `Bearer ${creds.accessToken}` }, signal: AbortSignal.timeout(20000) });
+  if (!res.ok) throw new Error(`Photo download failed (${res.status})`);
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length > 5 * 1024 * 1024) throw new Error('Photo is too large');
+  return { base64: buf.toString('base64'), mimeType: String(meta.mime_type || 'image/jpeg').split(';')[0] };
+}
+
 // Meta rejects empty variables and ones with new lines / tabs / 4+ spaces.
 export function cleanParam(v) {
   const t = String(v ?? '').replace(/[\r\n\t\f\v\u2028\u2029]+/g, ' ').replace(/ {2,}/g, ' ').trim();

@@ -4,6 +4,7 @@ import { centreForPhoneNumberId, sendLogged } from './whatsapp.js';
 import { diagnose } from './loop.js';
 import { createActions, createRetest, ownTest, setTestStatus, testData } from './loopActions.js';
 import { notifyPractice, notifyTestOpen, studentLink } from './notify.js';
+import { TEACHER_EXTRA_HELP, teacherPhoto, teacherText } from './waTeacher.js';
 
 // Everything that arrives on a centre's WhatsApp number, like Waynur's
 // routes/whatsapp.js: the sender's number decides who they are.
@@ -34,6 +35,7 @@ const TEACHER_HELP = [
   'PLAN 12: make the next-class plan and send practice to weak students',
   'PUBLISH 12: open test 12 and send the link to students',
   'RETEST 12: make a fresh re-test of test 12 and send it to students',
+  ...TEACHER_EXTRA_HELP,
 ].join('\n');
 
 async function teacherCommand(centre, user, text) {
@@ -141,7 +143,8 @@ async function handleMessage(centre, msg) {
     const student = !user && (await pool.query('SELECT id, name FROM students WHERE centre_id = $1 AND phone = $2 AND active', [c, phone])).rows[0];
     const isParent = !user && !student
       && (await pool.query('SELECT 1 FROM students WHERE centre_id = $1 AND parent_phone = $2 AND active LIMIT 1', [c, phone])).rowCount;
-    if (user) reply = text.trim() ? await teacherCommand(centre, user, text) : TEACHER_HELP;
+    if (user && msg.type === 'image' && msg.image?.id) reply = await teacherPhoto(centre, user, msg.image.id, msg.image.caption || '');
+    else if (user) reply = text.trim() ? (await teacherText(centre, user, text)) ?? await teacherCommand(centre, user, text) : TEACHER_HELP;
     else if (student) reply = await studentReply(centre, student);
     else if (isParent) reply = await parentReply(centre, phone);
     else reply = `This number is not registered at ${centre.name}. Please ask the centre to add it.`;

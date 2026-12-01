@@ -303,3 +303,82 @@ CREATE TABLE IF NOT EXISTS platform_settings (
   updated_by  INT REFERENCES super_admins(id) ON DELETE SET NULL,
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- ── Syllabus, class plans, attendance (Dec 2026) ──────────────────────────
+-- A batch's syllabus: the centre's topics in teaching order.
+CREATE TABLE IF NOT EXISTS batch_syllabus (
+  batch_id  INT NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+  topic_id  INT NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+  position  INT NOT NULL,
+  PRIMARY KEY (batch_id, topic_id)
+);
+
+-- Date-wise class plan: which topic is taught when and by whom. Marking a
+-- class "done" counts its topic as covered for the batch (or the section).
+CREATE TABLE IF NOT EXISTS class_plans (
+  id          SERIAL PRIMARY KEY,
+  centre_id   INT NOT NULL REFERENCES centres(id) ON DELETE CASCADE,
+  batch_id    INT NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+  section     TEXT,                      -- NULL = whole batch
+  class_date  DATE NOT NULL,
+  topic_id    INT REFERENCES topics(id) ON DELETE SET NULL,
+  title       TEXT NOT NULL,             -- what is taught, e.g. "Percentages: successive change"
+  notes       TEXT,                      -- homework, page numbers, anything for the teacher
+  teacher_id  INT REFERENCES users(id) ON DELETE SET NULL,
+  status      TEXT NOT NULL DEFAULT 'planned' CHECK (status IN ('planned', 'done', 'cancelled')),
+  done_at     TIMESTAMPTZ,
+  created_by  INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS class_plans_batch ON class_plans (batch_id, class_date);
+
+-- Attendance: one register per batch (or section) per day. The photo of the
+-- paper register is read in memory and never stored.
+CREATE TABLE IF NOT EXISTS attendance_sessions (
+  id          SERIAL PRIMARY KEY,
+  centre_id   INT NOT NULL REFERENCES centres(id) ON DELETE CASCADE,
+  batch_id    INT NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+  section     TEXT,
+  class_date  DATE NOT NULL,
+  source      TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'photo')),
+  taken_by    INT REFERENCES users(id) ON DELETE SET NULL,
+  sent_at     TIMESTAMPTZ,               -- when parents of absent students were messaged
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS attendance_sessions_day ON attendance_sessions (batch_id, COALESCE(section, ''), class_date);
+CREATE TABLE IF NOT EXISTS attendance (
+  session_id  INT NOT NULL REFERENCES attendance_sessions(id) ON DELETE CASCADE,
+  student_id  INT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  present     BOOLEAN NOT NULL,
+  PRIMARY KEY (session_id, student_id)
+);
+CREATE INDEX IF NOT EXISTS attendance_student ON attendance (student_id);
+
+-- Messages to parents that wait for the batch teacher's OK (on WhatsApp or
+-- in the panel): the absent list from a register photo, a progress report.
+CREATE TABLE IF NOT EXISTS approvals (
+  id            SERIAL PRIMARY KEY,
+  centre_id     INT NOT NULL REFERENCES centres(id) ON DELETE CASCADE,
+  kind          TEXT NOT NULL CHECK (kind IN ('absent', 'progress')),
+  batch_id      INT NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+  session_id    INT REFERENCES attendance_sessions(id) ON DELETE CASCADE,  -- kind = absent
+  month         TEXT,                                                      -- kind = progress, "2026-11"
+  approver_ids  INT[] NOT NULL DEFAULT '{}',   -- staff who may say OK
+  status        TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'cancelled')),
+  requested_by  INT REFERENCES users(id) ON DELETE SET NULL,
+  decided_by    INT REFERENCES users(id) ON DELETE SET NULL,
+  payload       JSONB,          -- exactly what parents get once approved
+  result        JSONB,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  decided_at    TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS approvals_pending ON approvals (centre_id, status, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS approvals_progress_once ON approvals (batch_id, month) WHERE kind = 'progress' AND status <> 'cancelled';
+
+-- What a teacher is in the middle of on WhatsApp (e.g. sent a register
+-- photo, still has to say which batch). One row per teacher, short-lived.
+CREATE TABLE IF NOT EXISTS wa_teacher_state (
+  user_id     INT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  state       JSONB NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);

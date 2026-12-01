@@ -107,7 +107,7 @@ export function topicKey(v) {
     .filter(Boolean).map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w)).join(' ');
 }
 
-async function ensureTopic(db, centreId, subject, name) {
+export async function ensureTopic(db, centreId, subject, name) {
   const s = text(subject, 'Subject', { max: 80 }).replace(/\s+/g, ' ');
   const n = text(name, 'Topic', { max: 120 }).replace(/\s+/g, ' ');
   const { rows: all } = await db.query('SELECT id, subject, name FROM topics WHERE centre_id = $1 ORDER BY id', [centreId]);

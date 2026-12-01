@@ -6,7 +6,7 @@ import { ErrorNote, Loading, useApi } from '../components/ui.jsx';
 export default function Dashboard() {
   const s = getSession();
   const lead = ['owner', 'academic_head'].includes(s.role);
-  const [data, error, reload] = useApi(() => Promise.all([api('/centre/batches'), api('/syllabus/exam-patterns'), api('/centre/whatsapp'), api('/auth/me')]));
+  const [data, error, reload] = useApi(() => Promise.all([api('/centre/batches'), api('/syllabus/exam-patterns'), api('/centre/whatsapp'), api('/auth/me'), api('/classes/approvals'), api('/classes/plans/mine')]));
   const [f, setF] = useState({ name: '', examPatternId: '' });
   const [err, setErr] = useState(null);
 
@@ -21,7 +21,8 @@ export default function Dashboard() {
   }
   if (error) return <ErrorNote error={error} />;
   if (!data) return <Loading />;
-  const [{ batches }, { patterns }, wa, me] = data;
+  const [{ batches }, { patterns }, wa, me, { approvals }, { plans }] = data;
+  const nice = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
   const code = me.centre?.code;
   if (code && code !== s.centreCode) updateSession({ centreCode: code });
   const studentLink = studentLoginLink(code);
@@ -34,6 +35,33 @@ export default function Dashboard() {
         </div>
         <div className="text-sm text-ink-soft">Student login link: <code className="rounded bg-secondary px-2 py-1">{studentLink}</code> · App centre code: <code className="rounded bg-secondary px-2 py-1 font-semibold tracking-widest">{code}</code></div>
       </div>
+      {approvals.length > 0 && (
+        <section className="card border-terracotta">
+          <h2 className="h2 mb-2">Waiting for your OK ({approvals.length})</h2>
+          <ul className="divide-y divide-border text-sm">
+            {approvals.map((x) => (
+              <li key={x.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <span>{x.kind === 'absent' ? `Absent list, ${x.batch}, ${nice(x.class_date)}` : `${x.label} progress report, ${x.batch}`}</span>
+                <Link className="font-semibold text-terracotta" to={x.kind === 'absent' ? `/batch/${x.batch_id}/attendance` : `/batch/${x.batch_id}/progress?month=${x.month}`}>Review</Link>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs text-ink-soft">Or reply OK with the number on WhatsApp.</p>
+        </section>
+      )}
+      {plans.length > 0 && (
+        <section className="card">
+          <h2 className="h2 mb-2">My classes</h2>
+          <ul className="divide-y divide-border text-sm">
+            {plans.slice(0, 8).map((p) => (
+              <li key={p.id} className="flex flex-wrap justify-between gap-2 py-2">
+                <span><span className="text-ink-soft">{nice(p.class_date)}</span> · <Link to={`/batch/${p.batch_id}/syllabus`} className="font-medium">{p.batch}</Link>{p.section ? ` (${p.section})` : ''}: {p.title}</span>
+                <span className="text-xs">{p.status === 'done' ? 'Done' : p.status === 'cancelled' ? 'Cancelled' : ''}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {!wa.connected && (
         <p className="rounded-lg bg-secondary px-3 py-2 text-sm">WhatsApp is not connected yet, so students, parents and teachers get nothing on WhatsApp. The Waynur team connects your centre's number. <Link to="/whatsapp" className="font-semibold text-terracotta">What it does</Link></p>
       )}
