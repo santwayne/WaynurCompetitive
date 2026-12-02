@@ -416,3 +416,18 @@ BEGIN
      WHERE a.id = x.attempt_id AND a.submitted_at IS NOT NULL;
   END IF;
 END $$;
+
+-- ── Centre feedback 3 (2 Dec 2026) ─────────────────────────────────────────
+-- Short WhatsApp login links: …/go/<20 characters>, looked up here. The long
+-- JWT links got cut short on iPhones ("jwt malformed").
+CREATE TABLE IF NOT EXISTS magic_links (
+  token           TEXT PRIMARY KEY,
+  student_id      INT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  centre_id       INT NOT NULL REFERENCES centres(id) ON DELETE CASCADE,
+  path            TEXT NOT NULL DEFAULT '/',
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at      TIMESTAMPTZ NOT NULL,
+  opened_count    INT NOT NULL DEFAULT 0,
+  last_opened_at  TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS magic_links_expiry ON magic_links (expires_at);

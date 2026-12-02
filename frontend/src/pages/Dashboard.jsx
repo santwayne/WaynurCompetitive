@@ -1,8 +1,59 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api, getSession, studentLoginLink, updateSession, fmtMarks } from '../api.js';
 import { Bar, ErrorNote, Loading, useApi } from '../components/ui.jsx';
 import { STATUS_LABEL, STATUS_STYLE } from './BatchSyllabus.jsx';
+import { shrink } from './BatchAttendance.jsx';
+
+const todayIST = () => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+
+// Attendance from a register photo, for any batch the person can see: pick the
+// batch, take the photo, and the batch's attendance page opens with the absent
+// students already ticked (nothing is saved until they check and save).
+function RegisterPhoto({ batches }) {
+  const nav = useNavigate();
+  const [batchId, setBatchId] = useState(batches.length === 1 ? String(batches[0].id) : '');
+  const [section, setSection] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  const batch = batches.find((b) => String(b.id) === batchId);
+  async function read(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !batch) return;
+    setErr(null); setBusy(true);
+    try {
+      const date = todayIST();
+      const image = await shrink(file);
+      const r = await api(`/classes/batches/${batch.id}/attendance/read-photo`, { method: 'POST', body: { image, mediaType: 'image/jpeg', section: section || null, date } });
+      nav(`/batch/${batch.id}/attendance`, { state: { photo: { ...r, date, section } } });
+    } catch (x) { setErr(x.message); setBusy(false); }
+  }
+  if (!batches.length) return null;
+  return (
+    <section className="card space-y-3">
+      <h2 className="h2">Attendance from a register photo</h2>
+      <ErrorNote error={err} />
+      <div className="flex flex-wrap items-end gap-2">
+        <div><label className="label" htmlFor="rpb">Batch</label>
+          <select id="rpb" className="input" value={batchId} onChange={(e) => { setBatchId(e.target.value); setSection(''); }}>
+            <option value="">Pick a batch…</option>{batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </select></div>
+        {(batch?.sections || []).length > 0 && (
+          <div><label className="label" htmlFor="rps">Section</label>
+            <select id="rps" className="input" value={section} onChange={(e) => setSection(e.target.value)}>
+              <option value="">Whole batch</option>{batch.sections.map((x) => <option key={x} value={x}>{x}</option>)}
+            </select></div>
+        )}
+        <label className={`btn-primary cursor-pointer ${!batch || busy ? 'pointer-events-none opacity-50' : ''}`}>
+          {busy ? 'Reading the register…' : 'Take / upload register photo'}
+          <input type="file" accept="image/*" capture="environment" className="sr-only" disabled={!batch || busy} onChange={read} />
+        </label>
+      </div>
+      <p className="text-xs text-ink-soft">Today's register. The absent students are ticked for you to check on the next page; parents are messaged only after you save and send.</p>
+    </section>
+  );
+}
 
 export default function Dashboard() {
   const s = getSession();
@@ -46,6 +97,7 @@ export default function Dashboard() {
         </div>
         <div className="text-sm text-ink-soft">Student login link: <code className="rounded bg-secondary px-2 py-1">{studentLink}</code> · App centre code: <code className="rounded bg-secondary px-2 py-1 font-semibold tracking-widest">{code}</code></div>
       </div>
+      <RegisterPhoto batches={batches.filter((b) => b.active && b.students > 0)} />
       {approvals.length > 0 && (
         <section className="card border-terracotta">
           <h2 className="h2 mb-2">Waiting for your OK ({approvals.length})</h2>
@@ -84,14 +136,15 @@ export default function Dashboard() {
           {schedule.length ? (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead><tr className="text-left text-ink-soft"><th className="py-2 pr-3">Date</th><th className="pr-3">Batch</th><th className="pr-3">Subject</th><th className="pr-3">Topic</th><th className="pr-3">Status</th></tr></thead>
+                <thead><tr className="text-left text-ink-soft"><th className="py-2 pr-3">Date</th><th className="pr-3">Batch</th><th className="pr-3">Subject</th><th className="pr-3">Topic</th><th className="pr-3">What is taught</th><th className="pr-3">Status</th></tr></thead>
                 <tbody>
                   {schedule.slice(0, 40).map((p) => (
                     <tr key={p.id} className={`border-t border-border ${p.class_date === today ? 'bg-secondary/50' : ''}`}>
-                      <td className="whitespace-nowrap py-2 pr-3">{nice(p.class_date)}{p.class_date === today && <span className="ml-1 text-xs font-semibold text-terracotta">today</span>}</td>
+                      <td className="whitespace-nowrap py-2 pr-3">{nice(p.class_date)}{p.class_date === today && <>{' '}<span className="ml-1.5 rounded border border-terracotta px-1.5 py-0.5 text-xs font-semibold text-terracotta">Today</span></>}</td>
                       <td className="py-2 pr-3"><Link to={`/batch/${p.batch_id}/syllabus`} className="font-medium">{p.batch}</Link>{p.section ? ` (${p.section})` : ''}</td>
                       <td className="py-2 pr-3">{p.subject || '–'}</td>
-                      <td className="py-2 pr-3">{p.title}</td>
+                      <td className="py-2 pr-3">{p.topic || '–'}</td>
+                      <td className="py-2 pr-3">{p.title}{p.notes && <div className="text-xs text-ink-soft">{p.notes}</div>}</td>
                       <td className="py-1 pr-3">
                         <select className={`input !w-36 ${STATUS_STYLE[p.status]}`} aria-label={`Status of ${p.title}`} value={p.status} onChange={(e) => setStatus(p, e.target.value)}>
                           {['planned', 'in_progress', 'done'].map((x) => <option key={x} value={x}>{STATUS_LABEL[x]}</option>)}

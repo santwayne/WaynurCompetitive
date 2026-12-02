@@ -68,6 +68,13 @@ export const TEMPLATES = {
     example: ['Gill Academy', 'The November 2026 progress report for SSC CGL Morning (28 students)', 'Average attendance 86%, average test score 61%. See it: https://competitive.waynur.com/batch/3/progress?month=2026-11', '15'],
     sentTo: 'The batch teacher (or the owner if the batch has no teacher) on the 1st of every month; parents get the report only after OK',
   },
+  connection_test: {
+    name: 'wc_connection_test',
+    category: 'UTILITY',
+    body: 'Hello from {{1}}: this is a test message from Waynur Competitive. WhatsApp is connected and working, no reply is needed.',
+    example: ['Gill Academy'],
+    sentTo: 'Only the number a Super Admin types under "Send test message" (a template, so it arrives even if that number never messaged the centre)',
+  },
   otp: {
     name: 'wc_login_otp',
     category: 'AUTHENTICATION',

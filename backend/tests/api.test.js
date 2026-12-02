@@ -153,8 +153,8 @@ test('diagnosis → next-class actions + practice sets (no AI key: template text
 
   const a = await request(app).post(`/api/tests/${S.test}/actions`).set(auth(S.teacher));
   assert.equal(a.status, 200, JSON.stringify(a.body));
-  assert.deepEqual(a.body, { created: 2, practice_sets: 2 });
-  assert.deepEqual((await request(app).post(`/api/tests/${S.test}/actions`).set(auth(S.teacher))).body, { created: 0, practice_sets: 0 }, 'pressing twice adds nothing');
+  assert.deepEqual(a.body, { created: 2, updated: 0, removed: 0, practice_sets: 2 });
+  assert.deepEqual((await request(app).post(`/api/tests/${S.test}/actions`).set(auth(S.teacher))).body, { created: 0, updated: 2, removed: 0, practice_sets: 0 }, 'pressing twice adds nothing, it refreshes the 2 items');
   const list = (await request(app).get(`/api/tests/${S.test}/actions`).set(auth(S.teacher))).body.actions;
   assert.deepEqual(list.map((x) => x.kind).sort(), ['practice', 'reteach']);
   assert.match(list.find((x) => x.kind === 'reteach').note, /Time & Work/);

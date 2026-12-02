@@ -34,3 +34,11 @@ if (process.env.PROGRESS_REPORTS !== 'off') {
   setInterval(tick, 30 * 60 * 1000).unref();
   setTimeout(tick, 60 * 1000).unref();
 }
+
+// Short WhatsApp links: drop ones that expired more than 30 days ago (kept a
+// while so the log can still say "expired" instead of "not valid").
+import('./config/db.js').then(({ default: pool }) => {
+  const sweep = () => pool.query(`DELETE FROM magic_links WHERE expires_at < now() - interval '30 days'`).catch(() => {});
+  setInterval(sweep, 24 * 3600 * 1000).unref();
+  setTimeout(sweep, 5 * 60 * 1000).unref();
+});

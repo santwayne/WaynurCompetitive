@@ -73,7 +73,16 @@ export async function setTestStatus(test, next) {
   return { ...test, status: next };
 }
 
-/** Diagnosis → next-class actions + per-student practice sets. Safe to run twice. */
+/**
+ * Diagnosis → next-class actions + per-student practice sets. Safe to run again
+ * ("Update plan"): the plan is made to match the test's results as they are now.
+ *  - items still in the plan get the new accuracy and wording (status kept);
+ *  - weak students who are new get a practice set; unfinished sets of students
+ *    who are no longer weak are removed (finished ones are kept);
+ *  - items no longer in the plan are removed: always when the topic is not in
+ *    the test any more (e.g. "Series: Re-teach" after Series questions were
+ *    taken out), otherwise unless a student already finished practice for it.
+ */
 export async function createActions(centreId, test) {
   const data = await testData(test);
   const diag = diagnose(data);
@@ -81,28 +90,50 @@ export async function createActions(centreId, test) {
   let plan = planInterventions(diag);
   plan = await rewriteActions(centreId, plan, diag); // AI wording if configured; numbers stay ours
   const used = data.questions.map((q) => q.id);
+  const topicsInTest = new Set(data.questions.map((q) => q.topic_id));
   const bank = await approvedBank(centreId, [...new Set(plan.map((p) => p.topic_id))]);
   let created = 0;
+  let updated = 0;
+  let removed = 0;
   let practiceSets = 0;
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const keepIds = [];
     for (const item of plan) {
       const ins = await client.query(
         `INSERT INTO interventions (centre_id, test_id, topic_id, kind, accuracy, note) VALUES ($1,$2,$3,$4,$5,$6)
-         ON CONFLICT (test_id, topic_id, kind) DO NOTHING RETURNING id`,
+         ON CONFLICT (test_id, topic_id, kind) DO UPDATE SET accuracy = EXCLUDED.accuracy, note = EXCLUDED.note
+         RETURNING id, (xmax = 0) AS inserted`,
         [centreId, test.id, item.topic_id, item.kind, item.accuracy, item.note]
       );
-      if (!ins.rowCount) continue;
-      created += 1;
+      const { id, inserted } = ins.rows[0];
+      keepIds.push(id);
+      if (inserted) created += 1; else updated += 1;
+      if (item.kind !== 'practice') continue;
+      // Unfinished practice of students who are no longer weak in this topic.
+      await client.query(
+        `DELETE FROM practice_sets WHERE intervention_id = $1 AND completed_at IS NULL AND NOT (student_id = ANY($2::int[]))`,
+        [id, item.students]);
+      const have = new Set((await client.query('SELECT student_id FROM practice_sets WHERE intervention_id = $1', [id])).rows.map((r) => r.student_id));
       for (const studentId of item.students) {
+        if (have.has(studentId)) continue;
         const ids = pickPractice(bank.get(item.topic_id) || [], used);
         if (!ids.length) continue;
-        await client.query('INSERT INTO practice_sets (intervention_id, student_id, question_ids) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',
-          [ins.rows[0].id, studentId, ids]);
-        practiceSets += 1;
+        const r = await client.query('INSERT INTO practice_sets (intervention_id, student_id, question_ids) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',
+          [id, studentId, ids]);
+        practiceSets += r.rowCount;
       }
     }
+    // Items that are no longer in the plan.
+    const stale = await client.query(
+      `DELETE FROM interventions i
+        WHERE i.test_id = $1 AND NOT (i.id = ANY($2::int[]))
+          AND (NOT (i.topic_id = ANY($3::int[]))
+               OR NOT EXISTS (SELECT 1 FROM practice_sets p WHERE p.intervention_id = i.id AND p.completed_at IS NOT NULL))
+        RETURNING i.id`,
+      [test.id, keepIds, [...topicsInTest]]);
+    removed = stale.rowCount;
     await client.query('COMMIT');
   } catch (err) {
     await client.query('ROLLBACK');
@@ -110,7 +141,7 @@ export async function createActions(centreId, test) {
   } finally {
     client.release();
   }
-  return { created, practice_sets: practiceSets, diagnosis: diag };
+  return { created, updated, removed, practice_sets: practiceSets, diagnosis: diag };
 }
 
 /** A parallel re-test: same topics, same count per topic, fresh approved questions. Draft. */

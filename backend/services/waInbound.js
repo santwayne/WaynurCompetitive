@@ -74,7 +74,7 @@ async function teacherCommand(centre, user, text) {
     const test = await pickTest();
     const out = await createActions(c, test);
     const sent = await notifyPractice(test);
-    return `Next-class plan for #${test.id} is ready (${out.created} new items). Practice sent to ${sent.sent} students${sent.skipped ? `, ${sent.skipped} not sent` : ''}. See the full plan in the panel.`;
+    return `Next-class plan for #${test.id} is ready (${out.created} new, ${out.updated} updated${out.removed ? `, ${out.removed} removed` : ''}). Practice sent to ${sent.sent} students${sent.skipped ? `, ${sent.skipped} not sent` : ''}. See the full plan in the panel.`;
   }
   if (cmd === 'PUBLISH') {
     if (!arg) return 'Send PUBLISH with the test number, e.g. PUBLISH 12';
@@ -104,11 +104,11 @@ async function studentReply(centre, student) {
     `SELECT p.id, t.name AS topic FROM practice_sets p JOIN interventions i ON i.id = p.intervention_id JOIN topics t ON t.id = i.topic_id
       WHERE p.student_id = $1 AND i.centre_id = $2 AND p.completed_at IS NULL ORDER BY p.id DESC LIMIT 5`, [student.id, c]);
   if (!tests.length && !sets.length) {
-    return `Hi ${student.name}, no tests or practice are due right now. All your results: ${studentLink(student, c, '/')}`;
+    return `Hi ${student.name}, no tests or practice are due right now. All your results: ${await studentLink(student, c, '/')}`;
   }
   const out = [`Hi ${student.name}, here is what is waiting for you:`];
-  for (const t of tests) out.push(`📝 ${t.title}: ${studentLink(student, c, `/test/${t.id}`)}`);
-  for (const p of sets) out.push(`🔁 Practice, ${p.topic}: ${studentLink(student, c, `/practice/${p.id}`)}`);
+  for (const t of tests) out.push(`📝 ${t.title}: ${await studentLink(student, c, `/test/${t.id}`)}`);
+  for (const p of sets) out.push(`🔁 Practice, ${p.topic}: ${await studentLink(student, c, `/practice/${p.id}`)}`);
   return out.join('\n');
 }
 

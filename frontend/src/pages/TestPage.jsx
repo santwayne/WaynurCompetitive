@@ -129,6 +129,7 @@ export default function TestPage() {
   const [roster] = useApi(() => (data ? api(`/centre/batches/${data[0].test.batch_id}`) : Promise.resolve(null)), [data?.[0]?.test?.batch_id]);
   const [err, setErr] = useState(null);
   const [busy, setBusy] = useState(null);
+  const [planNote, setPlanNote] = useState(null);
 
   async function act(name, fn) {
     setErr(null); setBusy(name);
@@ -194,10 +195,11 @@ export default function TestPage() {
         <section className="card space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="h2">Next class</h2>
-            <button className="btn-primary" disabled={!!busy} onClick={() => act('plan', async () => { await api(`/tests/${id}/actions`, { method: 'POST' }); reload(); })}>
+            <button className="btn-primary" disabled={!!busy} onClick={() => act('plan', async () => { const r = await api(`/tests/${id}/actions`, { method: 'POST' }); setPlanNote(`Plan updated: ${r.created} new, ${r.updated} refreshed${r.removed ? `, ${r.removed} removed (no longer needed)` : ''}.`); reload(); })}>
               {busy === 'plan' ? 'Planning…' : actions.length ? 'Update plan' : 'Make next-class plan'}
             </button>
           </div>
+          {planNote && <p className="rounded-lg bg-secondary px-3 py-2 text-sm">{planNote}</p>}
           {!actions.length && <p className="text-sm text-ink-soft">Turns these results into a short re-teach list and a practice set for each weak student.</p>}
           {reteach.map((a) => (
             <label key={a.id} className="flex items-start gap-3 rounded-lg border border-border p-3 text-sm">

@@ -81,10 +81,10 @@ function WhatsAppForm({ centreId, info, onSaved }) {
         </div>
       </form>
       {info.connected && (
-        <form className="flex flex-wrap items-end gap-2 border-t border-border pt-3" onSubmit={(e) => { e.preventDefault(); run(async () => { const r = await api(`/admin/centres/${centreId}/whatsapp/test`, { method: 'POST', body: { phone: testPhone } }); if (r.status !== 'sent') throw new Error(r.error || `Not sent (${r.status})`); setMsg('Test message sent.'); }); }}>
+        <form className="flex flex-wrap items-end gap-2 border-t border-border pt-3" onSubmit={(e) => { e.preventDefault(); run(async () => { const r = await api(`/admin/centres/${centreId}/whatsapp/test`, { method: 'POST', body: { phone: testPhone } }); if (r.status !== 'sent') throw new Error(r.note || r.error || `Not sent (${r.status})`); setMsg(r.note || `Test message sent (template ${r.template}).`); }); }}>
           <div><label className="label" htmlFor="tp">Send a test message to</label><input id="tp" className="input" inputMode="tel" autoComplete="off" value={testPhone} onChange={(e) => setTestPhone(e.target.value)} required /></div>
           <button className="btn-ghost" disabled={busy}>Send test</button>
-          <p className="w-full text-xs text-ink-soft">First send "hi" to the centre's number from that phone: Meta only allows plain messages within 24 hours of the person writing.</p>
+          <p className="w-full text-xs text-ink-soft">Sent as the approved template wc_connection_test (or Meta's hello_world if that is not approved yet), so the phone does not need to have messaged the centre first.</p>
         </form>
       )}
     </section>
@@ -130,7 +130,8 @@ function Templates({ centreId, info }) {
               <td className="py-2 font-mono text-xs">{t.name}</td><td>{t.category.toLowerCase()}</td><td>{t.language}{t.other_language ? ' (wrong language)' : ''}</td>
               <td><span className={`rounded px-2 py-0.5 text-xs font-semibold ${T_STYLE[t.status] || 'bg-secondary'}`}>{t.status.toLowerCase().replace('_', ' ')}</span>
                 {t.rejected_reason && <div className="text-xs text-destructive">{t.rejected_reason}</div>}
-                {t.error && <div className="text-xs text-destructive">{t.error}</div>}</td>
+                {t.error && <div className="text-xs text-destructive">{t.error}</div>}
+                {t.differs && <div className="mt-1 text-xs text-ink-soft">Meta has an older approved text (this is what is sent, and what the message log shows): <em>{t.meta_body}</em></div>}</td>
             </tr>))}
           </tbody>
         </table>

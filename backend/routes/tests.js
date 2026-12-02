@@ -161,7 +161,7 @@ router.post('/:id/actions', route(async (req, res) => {
   if (req.body?.notify !== false) {
     await dispatch(async () => { await notifyPractice(test); await notifyTeacher(test); }, 'practice/teacher_report');
   }
-  res.json({ created: out.created, practice_sets: out.practice_sets });
+  res.json({ created: out.created, updated: out.updated, removed: out.removed, practice_sets: out.practice_sets });
 }));
 
 router.get('/:id/actions', route(async (req, res) => {
