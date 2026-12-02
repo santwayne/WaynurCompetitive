@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { ErrorNote, Loading, useApi } from '../components/ui.jsx';
 
@@ -11,7 +11,7 @@ const todayIST = () => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().sl
 const nice = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 
 // Phone photos are 3–8 MB; shrink to 1800 px JPEG (~300–700 KB) before upload.
-function shrink(file) {
+export function shrink(file) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
@@ -29,8 +29,11 @@ function shrink(file) {
 
 export default function BatchAttendance() {
   const { id } = useParams();
-  const [date, setDate] = useState(todayIST());
-  const [section, setSection] = useState('');
+  // From the Batches page "Register photo" card: the photo was already read.
+  const fromPhoto = useLocation().state?.photo || null;
+  const pendingPhoto = useRef(fromPhoto);
+  const [date, setDate] = useState(fromPhoto?.date || todayIST());
+  const [section, setSection] = useState(fromPhoto?.section || '');
   const [data, error, reload] = useApi(() => Promise.all([api(`/centre/batches/${id}`), api(`/classes/batches/${id}/attendance?date=${date}${section ? `&section=${encodeURIComponent(section)}` : ''}`)]), [id, date, section]);
   const [absent, setAbsent] = useState(new Set());
   const [unsure, setUnsure] = useState(new Set());
@@ -40,7 +43,15 @@ export default function BatchAttendance() {
   const [msg, setMsg] = useState(null);
 
   useEffect(() => {
-    if (data) { setAbsent(new Set(data[1].absent)); setUnsure(new Set()); setSource(data[1].session?.source || 'manual'); }
+    if (!data) return;
+    const p = pendingPhoto.current;
+    if (p) {
+      pendingPhoto.current = null;
+      setAbsent(new Set(p.absent)); setUnsure(new Set(p.unsure)); setSource('photo');
+      setMsg(`Read from the photo: ${p.absent.length} absent${p.unsure.length ? `, ${p.unsure.length} not clear (highlighted, marked present)` : ''}. Check the ticks, then save.${p.note ? ` Note: ${p.note}` : ''}`);
+      return;
+    }
+    setAbsent(new Set(data[1].absent)); setUnsure(new Set()); setSource(data[1].session?.source || 'manual');
   }, [data]);
 
   if (error) return <ErrorNote error={error} />;

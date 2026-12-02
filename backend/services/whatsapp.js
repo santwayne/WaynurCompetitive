@@ -76,6 +76,40 @@ export function cleanParam(v) {
 
 const toWa = (phone10) => `91${phone10}`;
 
+// What Meta actually approved can differ from TEMPLATES[...].body (e.g. older
+// approved versions ending in "All the best!"). Meta sends ITS text, so the
+// message log stores Meta's approved body, filled in with the same variables.
+// Bodies are read from the centre's WABA and kept for an hour.
+const BODY_CACHE_MS = 60 * 60 * 1000;
+const approvedCache = new Map(); // centreId -> { at, bodies: Map(name -> text) }
+export const clearApprovedBodies = (centreId) => (centreId == null ? approvedCache.clear() : approvedCache.delete(Number(centreId)));
+const bodyText = (tpl) => (tpl.components || []).find((c) => c.type === 'BODY')?.text || null;
+
+async function approvedBodies(centreId) {
+  const id = Number(centreId);
+  const hit = approvedCache.get(id);
+  if (hit && Date.now() - hit.at < BODY_CACHE_MS) return hit.bodies;
+  const bodies = new Map();
+  try {
+    const { rows } = await pool.query('SELECT waba_id FROM centre_whatsapp WHERE centre_id = $1', [id]);
+    const creds = rows[0]?.waba_id ? await getCentreWhatsApp(id) : null;
+    if (creds) {
+      const lang = templateLang();
+      for (const t of await metaTemplates(rows[0].waba_id, creds.accessToken)) {
+        const text = bodyText(t);
+        if (t.status !== 'APPROVED' || !text) continue;
+        if (t.language === lang || !bodies.has(t.name)) bodies.set(t.name, text);
+      }
+    }
+  } catch (err) {
+    console.warn(`[WhatsApp] centre ${id}: could not read approved template texts:`, err.message);
+  }
+  approvedCache.set(id, { at: Date.now(), bodies });
+  return bodies;
+}
+
+const fill = (body, params) => body.replace(/\{\{(\d+)\}\}/g, (_, n) => cleanParam(params[n - 1]));
+
 function templatePayload(key, params) {
   const t = TEMPLATES[key];
   const components = [{ type: 'body', parameters: params.map((p) => ({ type: 'text', text: cleanParam(p) })) }];
@@ -93,7 +127,13 @@ function templatePayload(key, params) {
  * A message with a ref is sent at most once per recipient (unique index).
  */
 export async function sendLogged({ centreId, phone, kind, refType = null, refId = null, template = null, params = [], text = null }) {
-  const body = template ? TEMPLATES[template].body.replace(/\{\{(\d+)\}\}/g, (_, n) => cleanParam(params[n - 1])) : text;
+  let body = text;
+  if (template) {
+    const approved = (await approvedBodies(centreId)).get(TEMPLATES[template].name);
+    body = TEMPLATES[template].category === 'AUTHENTICATION'
+      ? `${cleanParam(params[0])} is your verification code.`
+      : fill(approved || TEMPLATES[template].body, params);
+  }
   const ins = await pool.query(
     `INSERT INTO whatsapp_messages (centre_id, direction, phone, kind, ref_type, ref_id, template, body)
      VALUES ($1,'out',$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING RETURNING id`,
@@ -179,6 +219,7 @@ export async function connectCentre({ centreId, number, phoneNumberId, accessTok
     [centreId, num, pid, waba, check.verifiedName, encryptSecret(token), maskSecret(token), adminId]
   );
   clearWhatsAppCache(centreId);
+  clearApprovedBodies(centreId);
   return { ...(await connectionInfo(centreId)), quality: check.quality };
 }
 
@@ -194,7 +235,7 @@ async function wabaCreds(centreId) {
 
 async function metaTemplates(waba, token) {
   const out = [];
-  let path = `${encodeURIComponent(waba)}/message_templates?fields=name,status,language,category,rejected_reason&limit=200`;
+  let path = `${encodeURIComponent(waba)}/message_templates?fields=name,status,language,category,rejected_reason,components&limit=200`;
   for (let page = 0; path && page < 10; page += 1) {
     const d = await graph(path, { token });
     out.push(...(d.data || []));
@@ -217,6 +258,8 @@ export async function templateStatus(centreId) {
       key, name: t.name, category: t.category, language: hit?.language || lang,
       status: hit ? hit.status : 'MISSING', rejected_reason: hit?.rejected_reason && hit.rejected_reason !== 'NONE' ? hit.rejected_reason : null,
       other_language: Boolean(hit && hit.language !== lang),
+      meta_body: hit ? bodyText(hit) : null,
+      differs: Boolean(hit && t.category !== 'AUTHENTICATION' && bodyText(hit) && bodyText(hit).trim() !== t.body.trim()),
     };
   });
 }
@@ -235,12 +278,14 @@ export async function createTemplates(centreId) {
       results.push({ ...t, action: 'error', error: err.message });
     }
   }
+  clearApprovedBodies(centreId);
   return results;
 }
 
 export async function disconnectCentre(centreId) {
   await pool.query('DELETE FROM centre_whatsapp WHERE centre_id = $1', [centreId]);
   clearWhatsAppCache(centreId);
+  clearApprovedBodies(centreId);
 }
 
 /** Which centre a webhook event is for, from Meta's phone_number_id. */
@@ -250,4 +295,35 @@ export async function centreForPhoneNumberId(phoneNumberId) {
     [String(phoneNumberId || '')]
   );
   return rows[0] || null;
+}
+
+/**
+ * Super Admin "Send test message": a TEMPLATE, so it arrives even if the
+ * number never messaged the centre (free text only works inside Meta's
+ * 24-hour window, which made a working connection look broken).
+ * Tries wc_connection_test; if Meta does not have it approved yet, Meta's
+ * own hello_world sample (en_US, present on most new accounts).
+ */
+export async function sendTestMessage(centreId, phone) {
+  const { rows } = await pool.query('SELECT name FROM centres WHERE id = $1', [centreId]);
+  const r = await sendLogged({ centreId, phone, kind: 'admin_test', template: 'connection_test', params: [rows[0]?.name || 'Waynur Competitive'] });
+  if (r.status === 'sent' || r.status === 'skipped') return { ...r, template: TEMPLATES.connection_test.name };
+  const creds = await getCentreWhatsApp(centreId);
+  try {
+    const data = await graph(`${creds.phoneNumberId}/messages`, {
+      method: 'POST', token: creds.accessToken,
+      body: { messaging_product: 'whatsapp', to: toWa(phone), type: 'template', template: { name: 'hello_world', language: { code: 'en_US' } } },
+    });
+    await pool.query(
+      `INSERT INTO whatsapp_messages (centre_id, direction, phone, kind, template, body, status, wa_message_id)
+       VALUES ($1,'out',$2,'admin_test','hello_world','Hello World (Meta sample template)','sent',$3)`,
+      [centreId, phone, data?.messages?.[0]?.id || null]);
+    return {
+      status: 'sent', template: 'hello_world',
+      note: `The connection works. "${TEMPLATES.connection_test.name}" is not approved in Meta yet (${r.error}), so Meta's hello_world sample was sent instead. Press "Create missing templates" to add it.`,
+    };
+  } catch (err) {
+    return { status: 'failed', template: TEMPLATES.connection_test.name, error: r.error,
+      note: `Both test templates failed. ${TEMPLATES.connection_test.name}: ${r.error}. hello_world: ${err.message}. Check the template list above; the number's connection may still be fine.` };
+  }
 }

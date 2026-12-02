@@ -180,6 +180,7 @@ const MAGIC_FAIL = {
   bad_signature: () => `This link is not valid for this app. It may have been changed when it was copied. ${NEW_LINK}`,
   malformed: () => `This link is incomplete. Tap it straight from the WhatsApp message instead of copying it. ${NEW_LINK}`,
   not_a_link: () => `This is not a student login link. ${NEW_LINK}`,
+  not_found: () => `This link is not valid. It may have been changed when it was copied. ${NEW_LINK}`,
   student_not_found: () => 'We could not find this student at the centre any more. Please ask the centre.',
   student_inactive: () => 'This student account is not active at the centre (marked as left). Please ask the centre.',
 };
@@ -198,7 +199,7 @@ router.post('/magic', magicLinkLimiter, route(async (req, res) => {
   const ua = req.get('user-agent');
   let p;
   try {
-    p = verifyMagic(req.body.token);
+    p = await verifyMagic(req.body.token);
   } catch (err) {
     if (!(err instanceof MagicLinkError)) throw err;
     return magicFail(res, err.reason, { ua, ...(err.payload || {}) }, err);

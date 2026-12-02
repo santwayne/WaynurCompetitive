@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, getSession } from '../api.js';
 import { Bar, ErrorNote, Loading, useApi } from '../components/ui.jsx';
+import { shrink } from './BatchAttendance.jsx';
 
 // The batch's syllabus (owner / academic head upload it) and the date-wise
 // class plan (teachers plan from the syllabus and mark classes done).
@@ -12,42 +13,75 @@ export const STATUS_STYLE = { planned: 'text-ink-soft', in_progress: 'text-amber
 const WEEKDAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
 const nice = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 
+const fileBase64 = (file) => new Promise((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(String(r.result).split(',')[1]);
+  r.onerror = () => reject(new Error('Could not open that file'));
+  r.readAsDataURL(file);
+});
+
 function SyllabusEditor({ batchId, current, allTopics, onSaved, onClose }) {
   const [order, setOrder] = useState(current.map((t) => t.topic_id));
+  const [descs, setDescs] = useState(() => Object.fromEntries(allTopics.map((t) => [t.id, t.notes || ''])));
   const [add, setAdd] = useState('');
   const [pick, setPick] = useState('');
   const [err, setErr] = useState(null);
-  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const [busy, setBusy] = useState(null);
   const byId = new Map(allTopics.map((t) => [t.id, t]));
   const move = (i, d) => { const o = [...order]; [o[i], o[i + d]] = [o[i + d], o[i]]; setOrder(o); };
+  const appendLines = (text) => setAdd((cur) => (cur.trim() ? `${cur.trim()}\n${text}` : text));
   async function save() {
-    setErr(null); setBusy(true);
-    try { const r = await api(`/classes/batches/${batchId}/syllabus`, { method: 'PUT', body: { topicIds: order, add } }); onSaved(r); }
-    catch (x) { setErr(x.message); } finally { setBusy(false); }
+    setErr(null); setBusy('save');
+    // Only descriptions that were changed are sent.
+    const descriptions = Object.fromEntries(order.filter((id) => (descs[id] || '') !== (byId.get(id)?.notes || '')).map((id) => [id, descs[id] || '']));
+    try { const r = await api(`/classes/batches/${batchId}/syllabus`, { method: 'PUT', body: { topicIds: order, add, descriptions } }); onSaved(r); }
+    catch (x) { setErr(x.message); } finally { setBusy(null); }
   }
   async function loadSample() {
     setErr(null);
+    try { appendLines((await api('/classes/sample-syllabus')).text); } catch (x) { setErr(x.message); }
+  }
+  async function upload(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setErr(null); setMsg(null); setBusy('file');
     try {
-      const r = await api('/classes/sample-syllabus');
-      setAdd((cur) => (cur.trim() ? `${cur.trim()}\n${r.text}` : r.text));
-    } catch (x) { setErr(x.message); }
+      const name = file.name.toLowerCase();
+      let body;
+      if (/\.(txt|csv|tsv|md)$/.test(name) || file.type.startsWith('text/')) body = { fileName: file.name, text: await file.text() };
+      else if (file.type === 'application/pdf' || name.endsWith('.pdf')) {
+        if (file.size > 5 * 1024 * 1024) throw new Error('The PDF is too large (max 5 MB). Upload only the syllabus pages.');
+        body = { fileName: file.name, mediaType: 'application/pdf', data: await fileBase64(file) };
+      } else if (file.type.startsWith('image/')) body = { fileName: file.name, mediaType: 'image/jpeg', data: await shrink(file) };
+      else throw new Error('Upload a PDF, a photo, a .txt or a .csv file. For a Word file, save it as PDF first.');
+      const r = await api('/classes/syllabus/read-file', { method: 'POST', body });
+      appendLines(r.text);
+      setMsg(`${r.topics.length} topics read from "${file.name}"${r.ai ? ' by AI' : ''}. Check them in the box below (fix anything), then press Save syllabus.${r.note ? ` Note: ${r.note}` : ''}`);
+    } catch (x) { setErr(x.message); } finally { setBusy(null); }
   }
   const free = allTopics.filter((t) => !order.includes(t.id));
   return (
     <div className="space-y-4">
       <ErrorNote error={err} />
+      {msg && <p className="rounded-lg bg-secondary px-3 py-2 text-sm">{msg}</p>}
       <ol className="divide-y divide-border rounded-lg border border-border text-sm">
         {order.map((id, i) => (
-          <li key={id} className="flex items-center justify-between gap-2 px-3 py-2">
-            <span><span className="mr-2 text-ink-soft">{i + 1}.</span>{byId.get(id)?.subject} · <strong>{byId.get(id)?.name}</strong></span>
-            <span className="flex gap-2 text-ink-soft">
-              <button type="button" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Move up">↑</button>
-              <button type="button" disabled={i === order.length - 1} onClick={() => move(i, 1)} aria-label="Move down">↓</button>
-              <button type="button" className="text-destructive" onClick={() => setOrder(order.filter((x) => x !== id))} aria-label="Remove">×</button>
-            </span>
+          <li key={id} className="space-y-1 px-3 py-2">
+            <div className="flex items-center justify-between gap-2">
+              <span><span className="mr-2 text-ink-soft">{i + 1}.</span>{byId.get(id)?.subject} · <strong>{byId.get(id)?.name}</strong></span>
+              <span className="flex gap-2 text-ink-soft">
+                <button type="button" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Move up">↑</button>
+                <button type="button" disabled={i === order.length - 1} onClick={() => move(i, 1)} aria-label="Move down">↓</button>
+                <button type="button" className="text-destructive" onClick={() => setOrder(order.filter((x) => x !== id))} aria-label="Remove">×</button>
+              </span>
+            </div>
+            <input className="input !py-1 text-xs" maxLength={2000} aria-label={`What ${byId.get(id)?.name} covers`} placeholder="What this topic covers (sub-topics, content)…"
+              value={descs[id] || ''} onChange={(e) => setDescs({ ...descs, [id]: e.target.value })} />
           </li>
         ))}
-        {!order.length && <li className="px-3 py-2 text-ink-soft">Empty. Add topics below.</li>}
+        {!order.length && <li className="px-3 py-2 text-ink-soft">Empty. Upload a syllabus file or add topics below.</li>}
       </ol>
       {free.length > 0 && (
         <div className="flex flex-wrap gap-2">
@@ -58,15 +92,22 @@ function SyllabusEditor({ batchId, current, allTopics, onSaved, onClose }) {
           <button type="button" className="btn-ghost" disabled={!pick} onClick={() => { setOrder([...order, Number(pick)]); setPick(''); }}>Add</button>
         </div>
       )}
+      <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-border p-3">
+        <label className={`btn-primary cursor-pointer ${busy ? 'pointer-events-none opacity-50' : ''}`}>
+          {busy === 'file' ? 'Reading the file…' : 'Upload syllabus file'}
+          <input type="file" accept=".pdf,.txt,.csv,.tsv,application/pdf,text/plain,text/csv,image/*" className="sr-only" disabled={!!busy} onChange={upload} />
+        </label>
+        <span className="text-xs text-ink-soft">PDF, photo of the printed syllabus, .txt or .csv (Subject, Topic, Description). Topics and what each covers are read into the box below for you to check.</span>
+      </div>
       <div>
         <div className="flex flex-wrap items-end justify-between gap-2">
-          <label className="label" htmlFor="newtopics">New topics, one per line as "Subject: Topic" (added at the end, in this order)</label>
+          <label className="label" htmlFor="newtopics">New topics, one per line as "Subject: Topic — what it covers" (added at the end, in this order)</label>
           <button type="button" className="mb-1 text-sm font-semibold text-terracotta" onClick={loadSample}>Load sample syllabus (SSC CGL / CHSL)</button>
         </div>
-        <textarea id="newtopics" className="input h-32" value={add} onChange={(e) => setAdd(e.target.value)} placeholder={'Quantitative Aptitude: Percentages\nQuantitative Aptitude: Profit & Loss\nReasoning: Syllogism'} />
+        <textarea id="newtopics" className="input h-40" value={add} onChange={(e) => setAdd(e.target.value)} placeholder={'Quantitative Aptitude: Percentages — basics, successive change, population\nQuantitative Aptitude: Profit & Loss — CP, SP, discount, marked price\nReasoning: Syllogism'} />
       </div>
       <div className="flex gap-2">
-        <button className="btn-primary" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save syllabus'}</button>
+        <button className="btn-primary" disabled={!!busy} onClick={save}>{busy === 'save' ? 'Saving…' : 'Save syllabus'}</button>
         <button className="btn-ghost" onClick={onClose}>Cancel</button>
       </div>
     </div>
@@ -233,15 +274,21 @@ export default function BatchSyllabus() {
   const upcoming = plans.filter((p) => p.class_date >= today || p.status === 'planned' || p.status === 'in_progress');
   const past = plans.filter((p) => !upcoming.includes(p)).reverse();
   async function act(fn) { setErr(null); try { await fn(); reload(); } catch (x) { setErr(x.message); } }
-  const defaultTeacher = s.role === 'teacher' ? myId : (teachers[0]?.id ?? myId);
+  // Teacher dropdowns list only the teachers ticked on this batch; if none are
+  // ticked yet, every staff member (so a plan can still be made).
+  const teacherOptions = teachers.length ? teachers : staff;
+  const withTeacher = (id) => (id == null || teacherOptions.some((u) => u.id === id) ? teacherOptions
+    : [...teacherOptions, staff.find((u) => u.id === id) || { id, name: 'Current teacher' }]);
+  const defaultTeacher = s.role === 'teacher' && teacherOptions.some((u) => u.id === myId) ? myId : (teacherOptions[0]?.id ?? myId);
   const setStatus = (p, status) => act(() => api(`/classes/plans/${p.id}`, { method: 'PATCH', body: { status } }));
-  const blank = { classDate: today, topicId: syl.topics.find((t) => !t.covered_on && !t.planned_on)?.topic_id ?? '', title: '', notes: '', teacherId: String(myId ?? ''), section: '' };
+  const blank = { classDate: today, topicId: syl.topics.find((t) => !t.covered_on && !t.planned_on)?.topic_id ?? '', title: '', notes: '', teacherId: String(defaultTeacher ?? ''), section: '' };
 
   const Row = ({ p }) => (
     <tr className={`border-t border-border align-top ${p.status === 'cancelled' ? 'opacity-50' : ''}`}>
       <td className="whitespace-nowrap py-2 pr-3">{nice(p.class_date)}{p.section ? <div className="text-xs text-ink-soft">Section {p.section}</div> : null}</td>
       <td className="py-2 pr-3">{p.subject || '–'}</td>
-      <td className="py-2 pr-3"><div className="font-medium">{p.title}</div>{p.topic && p.topic !== p.title && <div className="text-xs text-ink-soft">{p.topic}</div>}{p.notes && <div className="text-xs text-ink-soft">{p.notes}</div>}</td>
+      <td className="py-2 pr-3">{p.topic || '–'}</td>
+      <td className="py-2 pr-3"><div className="font-medium">{p.title}</div>{p.notes && <div className="text-xs text-ink-soft">{p.notes}</div>}</td>
       <td className="py-2 pr-3 text-ink-soft">{p.teacher || '–'}</td>
       <td className="py-1 pr-3">
         <select className={`input !w-36 ${STATUS_STYLE[p.status]}`} aria-label={`Status of ${p.title}`} value={p.status} onChange={(e) => setStatus(p, e.target.value)}>
@@ -257,7 +304,7 @@ export default function BatchSyllabus() {
   const Table = ({ list }) => (
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
-        <thead><tr className="text-left text-ink-soft"><th className="py-2 pr-3">Date</th><th className="pr-3">Subject</th><th className="pr-3">Topic</th><th className="pr-3">Teacher</th><th className="pr-3">Status</th><th /></tr></thead>
+        <thead><tr className="text-left text-ink-soft"><th className="py-2 pr-3">Date</th><th className="pr-3">Subject</th><th className="pr-3">Topic</th><th className="pr-3">What is taught</th><th className="pr-3">Teacher</th><th className="pr-3">Status</th><th /></tr></thead>
         <tbody>{list.map((p) => <Row key={p.id} p={p} />)}</tbody>
       </table>
     </div>
@@ -285,8 +332,8 @@ export default function BatchSyllabus() {
         ) : syl.topics.length ? (
           <ol className="grid gap-x-6 text-sm sm:grid-cols-2">
             {syl.topics.map((t, i) => (
-              <li key={t.topic_id} className="flex justify-between gap-2 border-b border-border py-1.5">
-                <span><span className="mr-2 text-ink-soft">{i + 1}.</span>{t.subject} · {t.name}</span>
+              <li key={t.topic_id} className="flex items-start justify-between gap-2 border-b border-border py-1.5">
+                <span><span className="mr-2 text-ink-soft">{i + 1}.</span>{t.subject} · {t.name}{t.description && <span className="block pl-5 text-xs text-ink-soft">{t.description}</span>}</span>
                 <span className="whitespace-nowrap text-xs">{t.covered_on ? <span className="text-green-700">✓ {nice(t.covered_on)}</span> : t.planned_on ? <span className="text-ink-soft">planned {nice(t.planned_on)}</span> : <span className="text-ink-soft">not yet</span>}</span>
               </li>
             ))}
@@ -305,18 +352,18 @@ export default function BatchSyllabus() {
           )}
         </div>
         {planning && (
-          <PlanGenerator batch={batch} syllabus={syl.topics} staff={staff} defaultTeacher={defaultTeacher}
+          <PlanGenerator batch={batch} syllabus={syl.topics} staff={teacherOptions} defaultTeacher={defaultTeacher}
             onClose={() => setPlanning(false)} onSaved={() => { setPlanning(false); reload(); }} />
         )}
         {adding && (
           <div className="rounded-lg border border-border p-4">
-            <PlanForm batch={batch} syllabus={syl.topics} staff={staff} me={myId} initial={blank} submitLabel="Add to plan" onCancel={() => setAdding(false)}
+            <PlanForm batch={batch} syllabus={syl.topics} staff={teacherOptions} me={defaultTeacher} initial={blank} submitLabel="Add to plan" onCancel={() => setAdding(false)}
               onSubmit={async (b) => { await api(`/classes/batches/${id}/plans`, { method: 'POST', body: b }); setAdding(false); reload(); }} />
           </div>
         )}
         {editPlan && (
           <div className="rounded-lg border border-border p-4">
-            <PlanForm batch={batch} syllabus={syl.topics} staff={staff} me={myId} submitLabel="Save"
+            <PlanForm batch={batch} syllabus={syl.topics} staff={withTeacher(editPlan.teacher_id)} me={editPlan.teacher_id ?? defaultTeacher} submitLabel="Save"
               initial={{ classDate: editPlan.class_date, topicId: editPlan.topic_id ?? '', title: editPlan.title, notes: editPlan.notes || '', teacherId: String(editPlan.teacher_id ?? ''), section: editPlan.section || '' }}
               onCancel={() => setEditPlan(null)}
               onSubmit={async (b) => { await api(`/classes/plans/${editPlan.id}`, { method: 'PATCH', body: b }); setEditPlan(null); reload(); }} />

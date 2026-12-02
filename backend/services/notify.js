@@ -1,5 +1,5 @@
 import pool from '../config/db.js';
-import { signMagic } from '../middleware/auth.js';
+import { createMagicLink } from '../middleware/auth.js';
 import { sendLogged } from './whatsapp.js';
 import { isVagueTitle } from './util.js';
 
@@ -11,8 +11,9 @@ import { isVagueTitle } from './util.js';
 const STUDENT_WEAK_BELOW = Number(process.env.LOOP_STUDENT_WEAK_BELOW) || 50;
 const appUrl = () => (process.env.APP_URL || 'https://competitive.waynur.com').replace(/\/+$/, '');
 
-export function studentLink(student, centreId, path) {
-  return `${appUrl()}/go/${signMagic({ student_id: student.id, centre_id: centreId, path })}`;
+/** A short login link (…/go/ + 20 characters) for one student, stored in magic_links. */
+export async function studentLink(student, centreId, path) {
+  return `${appUrl()}/go/${await createMagicLink({ student_id: student.id, centre_id: centreId, path })}`;
 }
 
 function tally(results) {
@@ -58,7 +59,7 @@ export async function notifyTestOpen(test) {
   for (const s of rows) {
     results.push(await sendLogged({
       centreId: test.centre_id, phone: s.phone, kind: 'test_open', refType: 'test', refId: test.id,
-      template: 'test_open', params: [s.name, title, name, studentLink(s, test.centre_id, `/test/${test.id}`)],
+      template: 'test_open', params: [s.name, title, name, await studentLink(s, test.centre_id, `/test/${test.id}`)],
     }));
   }
   return tally(results);
@@ -76,7 +77,7 @@ export async function notifyPractice(test) {
   for (const r of rows) {
     results.push(await sendLogged({
       centreId: test.centre_id, phone: r.phone, kind: 'practice', refType: 'practice_set', refId: r.set_id,
-      template: 'practice', params: [r.name, name, r.topic, studentLink(r, test.centre_id, `/practice/${r.set_id}`)],
+      template: 'practice', params: [r.name, name, r.topic, await studentLink(r, test.centre_id, `/practice/${r.set_id}`)],
     }));
   }
   return tally(results);

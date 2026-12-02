@@ -9,6 +9,9 @@ import { notifyAbsent } from '../services/notify.js';
 import { batchProgress, studentProgress, monthRange } from '../services/progress.js';
 import { approve, cancel, pendingFor } from '../services/approvals.js';
 import { draftClassPlan } from '../services/classPlanner.js';
+import { parseSyllabusText, syllabusLines } from '../services/syllabusText.js';
+import { askFileJSON } from '../services/aiText.js';
+import { takeQuota } from '../services/aiLoop.js';
 import { SAMPLE_SYLLABUS, sampleSyllabusText } from '../data/sampleSyllabus.js';
 
 export const PLAN_STATUSES = ['planned', 'in_progress', 'done', 'cancelled'];
@@ -44,7 +47,7 @@ async function ownStaff(centreId, id) {
 // ── Syllabus ─────────────────────────────────────────────────────────────
 async function syllabusOf(batchId) {
   const { rows } = await pool.query(
-    `SELECT t.id AS topic_id, t.subject, t.name, bs.position,
+    `SELECT t.id AS topic_id, t.subject, t.name, t.notes AS description, bs.position,
             (SELECT to_char(max(p.class_date), 'YYYY-MM-DD') FROM class_plans p WHERE p.batch_id = bs.batch_id AND p.topic_id = t.id AND p.status = 'done') AS covered_on,
             (SELECT to_char(min(p.class_date), 'YYYY-MM-DD') FROM class_plans p WHERE p.batch_id = bs.batch_id AND p.topic_id = t.id AND p.status = 'planned') AS planned_on
        FROM batch_syllabus bs JOIN topics t ON t.id = bs.topic_id
@@ -63,31 +66,41 @@ router.get('/batches/:id/syllabus', route(async (req, res) => {
   res.json(await syllabusOf(batch.id));
 }));
 
-// PUT /api/classes/batches/:id/syllabus — { topicIds: [..in teaching order..], add?: [{subject, name}] | "Subject: Topic\n…" }
+// PUT /api/classes/batches/:id/syllabus
+//   { topicIds: [..in teaching order..],
+//     add?: [{ subject, name, description? }] | "Subject: Topic — what it covers\n…",
+//     descriptions?: { "<topicId>": "what it covers" | "" } }
 // Replaces the batch's list. New topics in `add` go into the centre's topic list too (same de-duplication as imports).
+// A description is the topic's content, saved as its notes ("" clears it).
 // Owner / academic head only; teachers plan their classes from it.
 router.put('/batches/:id/syllabus', requireLead, route(async (req, res) => {
   const batch = await ownBatch(req.user.centre_id, req.params.id, req.user);
   const ids = Array.isArray(req.body.topicIds) ? req.body.topicIds.map((x) => intId(x, 'topic')) : [];
   let add = req.body.add ?? [];
-  if (typeof add === 'string') {
-    add = add.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
-      const m = l.match(/^(.+?)\s*[:\-–|]\s*(.+)$/);
-      if (!m) throw bad(`Write each new topic as "Subject: Topic". Could not read "${l}"`);
-      return { subject: m[1], name: m[2] };
-    });
-  }
+  if (typeof add === 'string') add = parseSyllabusText(add);
   if (!Array.isArray(add)) throw bad('add must be a list');
   if (ids.length + add.length > 500) throw bad('Up to 500 topics per batch syllabus');
+  const descs = req.body.descriptions && typeof req.body.descriptions === 'object' ? req.body.descriptions : {};
+  const descOf = (v) => (v == null ? null : text(String(v), 'Description', { max: 2000, required: false }) || null);
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const all = [...ids];
-    for (const t of add) all.push(await ensureTopic(client, req.user.centre_id, t.subject, t.name));
+    const setNotes = new Map();
+    for (const t of add) {
+      const id = await ensureTopic(client, req.user.centre_id, t.subject, t.name);
+      all.push(id);
+      if (t.description && String(t.description).trim()) setNotes.set(id, descOf(t.description));
+    }
+    for (const [k, v] of Object.entries(descs)) setNotes.set(intId(k, 'topic'), descOf(v));
     const order = [...new Set(all)];
-    if (order.length) {
-      const ok = await client.query('SELECT count(*)::int AS n FROM topics WHERE centre_id = $1 AND id = ANY($2::int[])', [req.user.centre_id, order]);
-      if (ok.rows[0].n !== order.length) throw bad('Every topic must be one of your centre\'s topics');
+    const check = [...new Set([...order, ...setNotes.keys()])];
+    if (check.length) {
+      const ok = await client.query('SELECT count(*)::int AS n FROM topics WHERE centre_id = $1 AND id = ANY($2::int[])', [req.user.centre_id, check]);
+      if (ok.rows[0].n !== check.length) throw bad('Every topic must be one of your centre\'s topics');
+    }
+    for (const [id, notes] of setNotes) {
+      await client.query('UPDATE topics SET notes = $1 WHERE id = $2 AND centre_id = $3', [notes, id, req.user.centre_id]);
     }
     await client.query('DELETE FROM batch_syllabus WHERE batch_id = $1', [batch.id]);
     for (const [i, tid] of order.entries()) {
@@ -101,6 +114,64 @@ router.put('/batches/:id/syllabus', requireLead, route(async (req, res) => {
     client.release();
   }
   res.json(await syllabusOf(batch.id));
+}));
+
+// POST /api/classes/syllabus/read-file — { fileName, text } or { fileName, mediaType, data: base64 }
+// Reads an uploaded syllabus (PDF, photo, .txt or .csv) into "Subject: Topic — what it covers"
+// lines for the syllabus box. Nothing is saved: the owner checks the lines, then presses Save.
+// A text file already in that format is read without AI; a PDF, a photo or free-form
+// text is read by Claude (AI plan).
+const SYLLABUS_FILE_RULES = 'You read a syllabus for an Indian coaching centre (SSC, Railway, Banking, State exams, school boards). '
+  + 'List every topic in the order the file teaches them, grouped under its subject. For each topic give: subject (short, e.g. "Quantitative Aptitude"), '
+  + 'name (the topic, max 80 characters) and description (what it covers: its sub-topics or content as in the file, max 250 characters, or empty). '
+  + 'Use only what is in the file; never add topics. Skip exam dates, marks tables, fees and instructions. '
+  + 'Return {"topics": [{"subject": "", "name": "", "description": ""}], "note": "<one short line about anything unclear, or empty>"}.';
+const FILE_TYPES = { 'application/pdf': 'document', 'image/jpeg': 'image', 'image/png': 'image', 'image/webp': 'image' };
+
+router.post('/syllabus/read-file', requireLead, route(async (req, res) => {
+  const b = req.body || {};
+  const fileName = String(b.fileName || '').slice(0, 200);
+  let topics = null;
+  let note = '';
+  let ai = false;
+  if (typeof b.text === 'string') {
+    const raw = b.text.slice(0, 200000);
+    if (!raw.trim()) throw bad('The file is empty');
+    const lines = raw.split(/\r?\n/).filter((l) => l.trim());
+    const parsed = parseSyllabusText(raw, { strict: false });
+    if (parsed.length && parsed.length >= lines.length * 0.8) topics = parsed;
+    else {
+      if (!(await takeQuota(req.user.centre_id, 'syllabus_file'))) {
+        if (parsed.length) { topics = parsed; note = `${lines.length - parsed.length} line(s) were not in "Subject: Topic" form and were left out.`; }
+        else throw bad('This file is not in "Subject: Topic" lines, and reading free-form files needs the AI plan. Write one topic per line as "Subject: Topic — what it covers".');
+      } else {
+        const out = await askFileJSON({ system: SYLLABUS_FILE_RULES, payload: { file_name: fileName },
+          file: { type: 'text', text: raw.slice(0, 60000) }, maxTokens: 4000, timeout: 55000 });
+        if (!out) throw bad('Could not read this file. Try again, or paste the topics as "Subject: Topic" lines.');
+        topics = out.topics; note = out.note; ai = true;
+      }
+    }
+  } else {
+    const kind = FILE_TYPES[b.mediaType];
+    if (!kind) throw bad('Upload a PDF, a photo (JPG / PNG), a .txt or a .csv file. For Word files, save as PDF first.');
+    const data = String(b.data || '').replace(/^data:[^;]+;base64,/, '');
+    if (!data || !/^[A-Za-z0-9+/=\s]+$/.test(data)) throw bad('Attach the syllabus file');
+    if (data.length > 7_000_000) throw bad('The file is too large (max about 5 MB). Upload only the syllabus pages.');
+    if (!(await takeQuota(req.user.centre_id, 'syllabus_file'))) {
+      throw bad('Reading a PDF or photo needs the AI plan (or today\'s AI limit is used up). Paste the topics as "Subject: Topic" lines instead.');
+    }
+    const out = await askFileJSON({ system: SYLLABUS_FILE_RULES, payload: { file_name: fileName }, maxTokens: 4000, timeout: 55000,
+      file: { type: kind, source: { type: 'base64', media_type: b.mediaType, data } } });
+    if (!out) throw bad('Could not read this file. Try a clearer photo or a PDF with selectable text, or paste the topics.');
+    topics = out.topics; note = out.note; ai = true;
+  }
+  const clean = (Array.isArray(topics) ? topics : []).map((t) => ({
+    subject: String(t?.subject || '').replace(/\s+/g, ' ').trim().slice(0, 80),
+    name: String(t?.name || '').replace(/\s+/g, ' ').trim().slice(0, 120),
+    description: String(t?.description || '').replace(/\s+/g, ' ').trim().slice(0, 2000) || null,
+  })).filter((t) => t.subject && t.name).slice(0, 500);
+  if (!clean.length) throw bad('No topics were found in this file.');
+  res.json({ topics: clean, text: syllabusLines(clean), ai, note: typeof note === 'string' ? note.slice(0, 300) : '' });
 }));
 
 // ── Class plans ──────────────────────────────────────────────────────────

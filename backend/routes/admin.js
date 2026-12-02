@@ -5,7 +5,7 @@ import pool from '../config/db.js';
 import { loginLimiter } from '../middleware/rateLimit.js';
 import { requireAuth, requireSuperAdmin } from '../middleware/auth.js';
 import { bad, intId, normalizePhone, notFound, parseMarks, route, text } from '../services/util.js';
-import { connectCentre, connectionInfo, createTemplates, disconnectCentre, sendLogged, templateStatus } from '../services/whatsapp.js';
+import { connectCentre, connectionInfo, createTemplates, disconnectCentre, sendLogged, sendTestMessage, templateStatus } from '../services/whatsapp.js';
 import { TEMPLATES, templateLang } from '../services/waTemplates.js';
 import { anthropicKey, anthropicModel, DEFAULT_MODEL, removeSetting, saveSecret, saveValue } from '../services/settings.js';
 import { testKey } from '../services/aiText.js';
@@ -239,15 +239,14 @@ router.delete('/centres/:id/whatsapp', route(async (req, res) => {
   res.json({ ok: true });
 }));
 
-// POST { phone } — sends a plain message to check the number works. The
-// receiver must have messaged the centre's number in the last 24 hours
-// (Meta's rule for non-template messages), e.g. send "hi" from your phone first.
+// POST { phone } — sends the wc_connection_test TEMPLATE to check the number
+// works (falls back to Meta's hello_world). A template does not need the
+// receiver to have messaged the centre in the last 24 hours.
 router.post('/centres/:id/whatsapp/test', route(async (req, res) => {
   const id = intId(req.params.id, 'centre');
   const phone = normalizePhone(req.body.phone);
   if (!phone) throw bad('Enter a 10-digit mobile number');
-  const r = await sendLogged({ centreId: id, phone, kind: 'admin_test', text: 'Test message from Waynur Competitive. WhatsApp is connected.' });
-  res.json(r);
+  res.json(await sendTestMessage(id, phone));
 }));
 
 router.get('/centres/:id/messages', route(async (req, res) => {

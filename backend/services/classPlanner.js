@@ -74,7 +74,7 @@ export async function draftClassPlan(centreId, { batchName, topics, start, weekd
         + 'For each class write a short title (max 70 characters) saying what is taught in it, starting with the topic name, '
         + 'e.g. "Percentages: basics and successive change". Keep the topics in the given order and do not add topics. '
         + 'Return {"classes": [{"topic_id": <number>, "title": "<title>"}]} with the classes in teaching order.',
-      payload: { batch: batchName, topics: topics.map((t) => ({ topic_id: t.topic_id, subject: t.subject, topic: t.name })) },
+      payload: { batch: batchName, topics: topics.map((t) => ({ topic_id: t.topic_id, subject: t.subject, topic: t.name, ...(t.description ? { covers: String(t.description).slice(0, 300) } : {}) })) },
       maxTokens: Math.min(8000, 300 + topics.length * 90),
     });
     classes = cleanAiClasses(topics, answer);

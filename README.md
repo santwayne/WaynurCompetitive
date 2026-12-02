@@ -21,7 +21,8 @@ A batch can have **sections** (e.g. Morning / Evening, A / B). Each student sits
 A single database serves many centres. Every query is scoped by the `centre_id` in the signed-in token, never by a value from the request.
 
 ## Syllabus, classes, attendance, progress
-- **Syllabus**: the owner / academic head uploads each batch's topics in teaching order (Batch → Syllabus & classes), or presses **Load sample syllabus** (SSC CGL / CHSL: Quant, Reasoning, English, GK, 10 topics each; `backend/data/sampleSyllabus.js`) to try it out.
+- **Syllabus**: the owner / academic head uploads each batch's topics in teaching order (Batch → Syllabus & classes), or presses **Load sample syllabus** (SSC CGL / CHSL: Quant, Reasoning, English, GK, 10 topics each; `backend/data/sampleSyllabus.js`) to try it out. **Upload syllabus file** reads a PDF, a photo of a printed syllabus, a .txt or a .csv (`Subject,Topic,Description`) into the box for checking: a file already in `Subject: Topic — what it covers` lines is read without AI; PDFs, photos and free-form text are read by Claude (AI plan). Word files: save as PDF first. Each topic has a description (what it covers), saved as the topic's notes and used by the class planner and the AI tutor.
+- **Attendance from a register photo**: on the Batches page, pick any batch you can see and take the photo; its attendance page opens with the absent students ticked for checking.
 - **Class plan**: after a syllabus is saved, **Make class plan with AI** drafts a date-wise table (date, subject, topic, what is taught, status) on the chosen teaching days. Claude only decides how many classes a topic needs and words them; dates and topics are always the app's. Without AI it is one class per topic. The owner or teacher edits the table, then saves it.
 - **Class status**: Planned, In progress or Completed, set on the batch page or in **My classes** on the teacher's dashboard. Syllabus coverage ("X of Y") counts Completed classes.
 - **Batch teachers** (Batch page): they approve what goes to parents. No teacher set = the owner approves. A teacher (role Teacher) only sees and changes the batches they are ticked under, with those batches' students, tests and classes, in the panel, in the API and on WhatsApp.
@@ -33,7 +34,7 @@ Each centre sends from its own WhatsApp Business number, connected by the Waynur
 
 | Who | Gets on WhatsApp | Can send |
 |---|---|---|
-| Student | a link that opens each new test, and their practice set (links log them in, 72 h; opening or previewing a link does not use it up; a refused link is logged as `[magic] … <reason>` in the server log) | any message → their open tests and practice; login code (`wc_login_otp`) |
+| Student | a link that opens each new test, and their practice set (short links `…/go/<20 characters>` stored in `magic_links`, log them in, 72 h; opening or previewing a link does not use it up; a refused link is logged as `[magic] … <reason>` in the server log) | any message → their open tests and practice; login code (`wc_login_otp`) |
 | Parent | a welcome when the student is added (`wc_parent_welcome`), score and weak topics after every test, an absent message (after the teacher's OK), the monthly progress report (after the teacher's OK) | `REPORT` → latest results |
 | Teacher (number saved under Team) | summary + re-teach list when the next-class plan is made; the monthly progress report to approve | `TESTS`, `REPORT 12`, `PLAN 12`, `PUBLISH 12`, `RETEST 12`, a register photo, `ABSENT 4,7`, `NONE`, `OK 15`, `NO 15`, `CLASSES` |
 

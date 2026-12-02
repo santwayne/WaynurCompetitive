@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import pool from '../config/db.js';
 
@@ -47,9 +48,34 @@ export function signToken(payload) {
 // the background for previews, and that must never spend the student's link.
 // (A preview only loads the page; the login itself is a POST made by the
 // page's script, which a preview does not run.)
+//
+// The link carries a short random token (20 characters) that is looked up in
+// magic_links. The old links were a ~250-character JWT, and iPhones / some
+// WhatsApp builds cut long links short, which the server saw as
+// "jwt malformed". Old JWT links already sent keep working until they expire.
 const MAGIC_TTL = readTtl(process.env.MAGIC_LINK_TTL, '72h');
+const ttlSeconds = (ttl) => {
+  const m = String(ttl).match(/^(\d+)(s|h)$/);
+  return m ? Number(m[1]) * (m[2] === 'h' ? 3600 : 1) : 72 * 3600;
+};
+export const MAGIC_TOKEN_RE = /^[A-Za-z0-9_-]{20}$/;
+
+/** Legacy long link (JWT). Kept only so links sent before the change still open. */
 export function signMagic({ student_id, centre_id, path }) {
   return jwt.sign({ kind: 'magic', student_id, centre_id, path }, secret(), { expiresIn: MAGIC_TTL });
+}
+
+/** A short link token stored in the database: 20 URL-safe characters (120 random bits). */
+export async function createMagicLink({ student_id, centre_id, path }) {
+  for (let i = 0; i < 3; i += 1) {
+    const token = crypto.randomBytes(15).toString('base64url');
+    const r = await pool.query(
+      `INSERT INTO magic_links (token, student_id, centre_id, path, expires_at)
+       VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5)) ON CONFLICT (token) DO NOTHING`,
+      [token, student_id, centre_id, path || '/', ttlSeconds(MAGIC_TTL)]);
+    if (r.rowCount) return token;
+  }
+  throw new Error('Could not make a link, please try again');
 }
 
 export class MagicLinkError extends Error {
@@ -61,9 +87,21 @@ export class MagicLinkError extends Error {
 }
 
 /** Checks a WhatsApp link. Throws MagicLinkError with .reason = expired | bad_signature | malformed | not_a_link. */
-export function verifyMagic(token) {
+export async function verifyMagic(token) {
   const raw = String(token || '').trim();
   if (!raw) throw new MagicLinkError('malformed', 'empty token');
+  if (!raw.includes('.')) {
+    // Short token. Anything not 20 characters was cut or changed on the way.
+    if (!MAGIC_TOKEN_RE.test(raw)) throw new MagicLinkError('malformed', `token is ${raw.length} characters, expected 20`);
+    const { rows } = await pool.query(
+      `SELECT student_id, centre_id, path, created_at, expires_at, expires_at < now() AS expired FROM magic_links WHERE token = $1`, [raw]);
+    if (!rows.length) throw new MagicLinkError('not_found', 'no such link');
+    const l = rows[0];
+    const payload = { kind: 'magic', student_id: l.student_id, centre_id: l.centre_id, path: l.path };
+    if (l.expired) throw new MagicLinkError('expired', 'link expired', { expiredAt: l.expires_at, issuedAt: l.created_at, payload });
+    pool.query('UPDATE magic_links SET opened_count = opened_count + 1, last_opened_at = now() WHERE token = $1', [raw]).catch(() => {});
+    return payload;
+  }
   let p;
   try {
     p = jwt.verify(raw, secret(), { algorithms: ['HS256'] });
