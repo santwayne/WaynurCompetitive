@@ -174,7 +174,7 @@ test('publishing a test sends each student a login link once; the link opens the
   await request(app).post(`/api/tests/${S.test}/status`).set(auth(S.owner)).send({ status: 'published' });
   const toAman = sentTo('9876500001');
   assert.equal(toAman.length, 1);
-  assert.equal(toAman[0].template.name, 'wc_test_open');
+  assert.equal(toAman[0].template.name, 'wc_test_open_v2');
   const link = toAman[0].template.components[0].parameters[3].text;
   assert.match(link, /^https:\/\/competitive\.example\/go\//);
 
@@ -217,9 +217,9 @@ async function studentLogin(phone) {
 test('next-class plan sends practice links to weak students and the summary to the teacher', { skip }, async () => {
   const r = await request(app).post(`/api/tests/${S.test}/actions`).set(auth(S.owner)).send({});
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  const practice = sentTo('9876500001').filter((m) => m.template?.name === 'wc_practice');
+  const practice = sentTo('9876500001').filter((m) => m.template?.name === 'wc_practice_v2');
   assert.equal(practice.length, 1, 'Aman was weak');
-  assert.equal(sentTo('9876500002').filter((m) => m.template?.name === 'wc_practice').length, 0, 'Baljit was not');
+  assert.equal(sentTo('9876500002').filter((m) => m.template?.name === 'wc_practice_v2').length, 0, 'Baljit was not');
   const toTeacher = sentTo('9814011111');
   assert.equal(toTeacher.at(-1).template.name, 'wc_teacher_report');
 });
@@ -254,7 +254,7 @@ test('teacher runs the Loop from WhatsApp: REPORT, RETEST', { skip }, async () =
   await processWebhook(inbound('9814011111', `RETEST ${S.test}`, 'wamid.in.2'));
   const re = (await pool.query(`SELECT id, status FROM tests WHERE parent_test_id = $1`, [S.test])).rows[0];
   assert.equal(re.status, 'published');
-  assert.ok(sentTo('9876500003').some((m) => m.template?.name === 'wc_test_open' && m.template.components[0].parameters[1].text.startsWith('Re-test')));
+  assert.ok(sentTo('9876500003').some((m) => m.template?.name === 'wc_test_open_v2' && m.template.components[0].parameters[1].text.startsWith('Re-test')));
   assert.match(textOf(sent.at(-1)), /Re-test #\d+ .* is open and sent to 3 students/);
 
   await processWebhook(inbound('9814011111', 'hello', 'wamid.in.3'));

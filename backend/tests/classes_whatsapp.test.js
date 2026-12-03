@@ -223,7 +223,7 @@ test('monthly progress report: made automatically, teacher gets it first, parent
   assert.equal(r.batches.find((b) => b.batch_id === S.batch2).skipped, 'no students');
   const toTeacher = sent.slice(before).filter((m) => m.to === `91${TEACHER_PHONE}`);
   assert.equal(toTeacher.length, 1);
-  assert.equal(toTeacher[0].template.name, 'wc_teacher_approval');
+  assert.equal(toTeacher[0].template.name, 'wc_teacher_approval_v2');
   assert.match(toTeacher[0].template.components[0].parameters[2].text, new RegExp(`/batch/${S.batch}/progress\\?month=${month}`));
   assert.ok(!sent.slice(before).some((m) => m.template?.name === 'wc_progress_report'), 'no parent message yet');
   assert.ok(claude.includes('notes'), 'Claude wrote the notes');
@@ -269,7 +269,7 @@ test('NO stops a report; nothing reaches parents', { skip }, async () => {
   const r = await runMonthlyProgress(new Date(now.getFullYear(), now.getMonth() + 1, 1));
   const id = r.batches.find((b) => b.batch_id === b3).approval_id;
   assert.ok(id, 'no teacher assigned → the owner is asked');
-  assert.equal(sentTo('9800000001').at(-1).template.name, 'wc_teacher_approval');
+  assert.equal(sentTo('9800000001').at(-1).template.name, 'wc_teacher_approval_v2');
   await say('9800000001', `NO ${id}`);
   assert.match(lastText('9800000001'), /Stopped/);
   assert.ok(!sentTo('9888800077').some((m) => m.template?.name === 'wc_progress_report'));

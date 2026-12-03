@@ -127,7 +127,7 @@ function Templates({ centreId, info }) {
           <thead><tr className="text-left text-ink-soft"><th className="py-2">Template</th><th>Category</th><th>Language</th><th>Status</th></tr></thead>
           <tbody>{rows.map((t) => (
             <tr key={t.key} className="border-t border-border align-top">
-              <td className="py-2 font-mono text-xs">{t.name}</td><td>{t.category.toLowerCase()}</td><td>{t.language}{t.other_language ? ' (wrong language)' : ''}</td>
+              <td className="py-2 font-mono text-xs">{t.name}</td><td>{t.category.toLowerCase()}{t.category_changed && <div className="text-xs text-destructive">Meta changed this from utility. Marketing messages can be blocked; make a new utility template.</div>}</td><td>{t.language}{t.other_language ? ' (wrong language)' : ''}</td>
               <td><span className={`rounded px-2 py-0.5 text-xs font-semibold ${T_STYLE[t.status] || 'bg-secondary'}`}>{t.status.toLowerCase().replace('_', ' ')}</span>
                 {t.rejected_reason && <div className="text-xs text-destructive">{t.rejected_reason}</div>}
                 {t.error && <div className="text-xs text-destructive">{t.error}</div>}
