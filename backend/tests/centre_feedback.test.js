@@ -241,7 +241,7 @@ test('a test for one section reaches only that section', { skip }, async () => {
 
   const before = sent.length;
   assert.equal((await request(app).post(`/api/tests/${S.test}/status`).set(auth(S.teacher)).send({ status: 'published' })).status, 200);
-  const to = sent.slice(before).filter((m) => m.template?.name === 'wc_test_open').map((m) => m.to).sort();
+  const to = sent.slice(before).filter((m) => m.template?.name === 'wc_test_open_v2').map((m) => m.to).sort();
   assert.deepEqual(to, ['917067236433', '919317911899'], 'only the Evening section');
 
   const evening = (await studentLogin('7067236433', '7067236433')).body.token;

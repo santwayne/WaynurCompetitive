@@ -18,7 +18,7 @@ process.env.NOTIFY_SYNC = '1';
 delete process.env.ANTHROPIC_API_KEY;
 const skip = !DB && 'set TEST_DATABASE_URL to run the API tests';
 
-// ── Fake Graph API: wc_connection_test not approved yet; wc_test_open approved
+// ── Fake Graph API: wc_connection_test not approved yet; wc_test_open_v2 approved
 // with an OLDER text than the code's (ends in "All the best!").
 const PHONE_ID = '1234567890123';
 const WABA = '555000111222';
@@ -36,7 +36,7 @@ function startFake() {
         if (req.headers.authorization !== `Bearer ${TOKEN}`) { res.statusCode = 401; return res.end(JSON.stringify({ error: { message: 'bad token' } })); }
         if (req.method === 'GET' && req.url.startsWith(`/${PHONE_ID}`)) return res.end(JSON.stringify({ display_phone_number: '+91 98140 00000', verified_name: 'Gill' }));
         if (req.method === 'GET' && req.url.startsWith(`/${WABA}/message_templates`)) {
-          return res.end(JSON.stringify({ data: [{ name: 'wc_test_open', language: 'en', status: 'APPROVED', category: 'UTILITY', components: [{ type: 'BODY', text: OLD_TEST_OPEN }] }] }));
+          return res.end(JSON.stringify({ data: [{ name: 'wc_test_open_v2', language: 'en', status: 'APPROVED', category: 'UTILITY', components: [{ type: 'BODY', text: OLD_TEST_OPEN }] }] }));
         }
         if (req.method === 'POST' && req.url === `/${PHONE_ID}/messages`) {
           const b = JSON.parse(body);
@@ -194,7 +194,7 @@ test('Super Admin test message is a template (falls back to hello_world); the lo
   assert.deepEqual(sent.map((m) => m.template.name), ['wc_connection_test', 'hello_world']);
 
   const st = (await request(app).get(`/api/admin/centres/${S.centre}/whatsapp/templates`).set(auth(S.admin))).body.templates;
-  const to = st.find((t) => t.name === 'wc_test_open');
+  const to = st.find((t) => t.name === 'wc_test_open_v2');
   assert.equal(to.differs, true);
   assert.equal(to.meta_body, OLD_TEST_OPEN);
 

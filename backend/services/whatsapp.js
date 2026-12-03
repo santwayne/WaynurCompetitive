@@ -255,7 +255,10 @@ export async function templateStatus(centreId) {
   return Object.entries(TEMPLATES).map(([key, t]) => {
     const hit = existing.find((x) => x.name === t.name && x.language === lang) || existing.find((x) => x.name === t.name);
     return {
-      key, name: t.name, category: t.category, language: hit?.language || lang,
+      key, name: t.name, category: hit?.category || t.category, language: hit?.language || lang,
+      // Meta can reclassify a UTILITY template as MARKETING after approval; marketing messages
+      // are capped per user in India and fail with "healthy ecosystem engagement".
+      category_changed: Boolean(hit?.category && hit.category !== t.category),
       status: hit ? hit.status : 'MISSING', rejected_reason: hit?.rejected_reason && hit.rejected_reason !== 'NONE' ? hit.rejected_reason : null,
       other_language: Boolean(hit && hit.language !== lang),
       meta_body: hit ? bodyText(hit) : null,

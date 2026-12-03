@@ -17,7 +17,7 @@ const PHONE_ID = '1234567890123';
 const WABA = '555000111222';
 const TOKEN = 'EAAGtesttoken0000xyz';
 // What Meta already holds for this account: one approved, one rejected-for-another-reason elsewhere.
-let metaTemplates = [{ name: 'wc_test_open', language: 'en', status: 'APPROVED', category: 'UTILITY' }];
+let metaTemplates = [{ name: 'wc_test_open_v2', language: 'en', status: 'APPROVED', category: 'UTILITY' }];
 const created = [];
 let fake;
 function startFake() {
@@ -101,8 +101,8 @@ test('adding the WABA ID creates every missing template; existing ones are left 
   const { TEMPLATES } = await import('../services/waTemplates.js');
   const total = Object.keys(TEMPLATES).length;
   const byName = Object.fromEntries(c.body.templates.map((t) => [t.name, t]));
-  assert.equal(byName.wc_test_open.action, 'exists');
-  assert.equal(byName.wc_test_open.status, 'APPROVED');
+  assert.equal(byName.wc_test_open_v2.action, 'exists');
+  assert.equal(byName.wc_test_open_v2.status, 'APPROVED');
   assert.equal(byName.wc_result_parent.action, 'error');
   assert.match(byName.wc_result_parent.error, /Invalid parameter/);
   assert.equal(created.length, total - 2);
@@ -120,6 +120,17 @@ test('adding the WABA ID creates every missing template; existing ones are left 
   assert.equal(again.status, 200);
   assert.equal(created.length, total - 2, 'nothing created twice');
   assert.equal(again.body.templates.filter((t) => t.action === 'error').length, 1);
+});
+
+test('status shows the category Meta holds, and flags a utility template Meta made marketing', { skip }, async () => {
+  metaTemplates.find((t) => t.name === 'wc_test_open_v2').category = 'MARKETING';
+  const s = await request(app).get(`/api/admin/centres/${S.centre}/whatsapp/templates`).set(auth(S.admin));
+  const open = s.body.templates.find((t) => t.name === 'wc_test_open_v2');
+  assert.equal(open.category, 'MARKETING');
+  assert.equal(open.category_changed, true);
+  const otp = s.body.templates.find((t) => t.name === 'wc_login_otp');
+  assert.equal(otp.category_changed, false);
+  metaTemplates.find((t) => t.name === 'wc_test_open_v2').category = 'UTILITY';
 });
 
 test('only the Super Admin can do this', { skip }, async () => {

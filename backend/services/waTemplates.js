@@ -13,16 +13,18 @@
 
 export const TEMPLATES = {
   test_open: {
-    name: 'wc_test_open',
+    // v2 (3 Dec 2026): Meta reclassified wc_test_open as MARKETING; this wording was approved as UTILITY.
+    name: 'wc_test_open_v2',
     category: 'UTILITY',
-    body: 'Hi {{1}}, a new test "{{2}}" is open at {{3}}. Start it here: {{4}} (the link works for 3 days).',
+    body: 'Hi {{1}}, your test "{{2}}" at {{3}} is now open. Open your test here: {{4}} This link expires in 3 days.',
     example: ['Aman', 'Percentages exit ticket', 'Gill Academy', 'https://competitive.waynur.com/go/abc123'],
     sentTo: 'Students in the batch, when a teacher publishes an online test',
   },
   practice: {
-    name: 'wc_practice',
+    // v2 (3 Dec 2026): approved as UTILITY; the old wc_practice text ended in "All the best!".
+    name: 'wc_practice_v2',
     category: 'UTILITY',
-    body: 'Hi {{1}}, your teacher at {{2}} has set practice questions on {{3}} for you. Practice here: {{4}} (the link works for 3 days).',
+    body: 'Hi {{1}}, your teacher at {{2}} has assigned practice questions on {{3}} for you. Open your practice set: {{4}} This link expires in 3 days.',
     example: ['Aman', 'Gill Academy', 'Time & Work', 'https://competitive.waynur.com/go/abc123'],
     sentTo: 'Each weak student, when the teacher creates the next-class plan',
   },
@@ -62,9 +64,10 @@ export const TEMPLATES = {
     sentTo: "Each student's parent, after the batch teacher says OK to the monthly report (made automatically on the 1st of every month)",
   },
   teacher_approval: {
-    name: 'wc_teacher_approval',
+    // v2 (3 Dec 2026): Meta reclassified wc_teacher_approval as MARKETING; this wording was approved as UTILITY.
+    name: 'wc_teacher_approval_v2',
     category: 'UTILITY',
-    body: 'Update from {{1}}: {{2}} is ready for parents. {{3}} Reply OK {{4}} to send it, or NO to stop it.',
+    body: 'Approval needed at {{1}}: {{2}} is waiting for your review before it is sent to parents. Summary: {{3}} Reply OK {{4}} to send it to parents, or NO to stop it.',
     example: ['Gill Academy', 'The November 2026 progress report for SSC CGL Morning (28 students)', 'Average attendance 86%, average test score 61%. See it: https://competitive.waynur.com/batch/3/progress?month=2026-11', '15'],
     sentTo: 'The batch teacher (or the owner if the batch has no teacher) on the 1st of every month; parents get the report only after OK',
   },
