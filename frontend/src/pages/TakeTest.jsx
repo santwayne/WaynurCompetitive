@@ -14,6 +14,8 @@ export default function TakeTest() {
   const [left, setLeft] = useState(null);
   const [err, setErr] = useState(null);
   const [busy, setBusy] = useState(false);
+  // In-page confirm: window.confirm() is silently blocked in WhatsApp's in-app browser on iPhone.
+  const [confirming, setConfirming] = useState(false);
   const times = useRef({});
   const shownAt = useRef(Date.now());
   const sent = useRef(false);
@@ -49,7 +51,7 @@ export default function TakeTest() {
   if (err && !t) return <ErrorNote error={err} />;
   if (!t) return <Loading />;
   const q = t.questions[i];
-  const go = (n) => { track(); setI(n); };
+  const go = (n) => { track(); setConfirming(false); setI(n); };
   const answered = Object.values(answers).filter((v) => v !== null && v !== undefined).length;
   return (
     <div className="mx-auto max-w-2xl space-y-4">
@@ -77,8 +79,17 @@ export default function TakeTest() {
       <div className="flex flex-wrap gap-2">
         <button className="btn-ghost" disabled={i === 0} onClick={() => go(i - 1)}>Previous</button>
         {i < t.questions.length - 1 ? <button className="btn-primary" onClick={() => go(i + 1)}>Next</button>
-          : <button className="btn-primary" disabled={busy} onClick={() => { if (window.confirm(`Submit now? You answered ${answered} of ${t.questions.length}.`)) submit(); }}>{busy ? 'Submitting…' : 'Submit test'}</button>}
+          : !confirming && <button className="btn-primary" disabled={busy} onClick={() => setConfirming(true)}>Submit test</button>}
       </div>
+      {confirming && (
+        <div className="card space-y-3 border-terracotta" role="alertdialog" aria-label="Submit the test?">
+          <p className="text-sm font-medium">Submit now? You answered {answered} of {t.questions.length}. You cannot change answers after this.</p>
+          <div className="flex flex-wrap gap-2">
+            <button className="btn-primary" disabled={busy} onClick={submit}>{busy ? 'Submitting…' : 'Yes, submit'}</button>
+            <button className="btn-ghost" disabled={busy} onClick={() => setConfirming(false)}>Not yet</button>
+          </div>
+        </div>
+      )}
       <div className="flex flex-wrap gap-1.5" aria-label="Jump to question">
         {t.questions.map((x, n) => (
           <button key={x.id} onClick={() => go(n)} aria-label={`Question ${n + 1}`}
