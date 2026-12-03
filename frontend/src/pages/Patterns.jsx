@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, fmtMarks, getSession } from '../api.js';
 import { ErrorNote, Loading, useApi } from '../components/ui.jsx';
+import { confirmDialog } from '../components/confirm.jsx';
 
 // The centre's own exam patterns (marking + time + sections), next to the
 // shared ones the Waynur team keeps up to date. Owner / academic head edit;
@@ -51,7 +52,7 @@ function OwnPattern({ p, lead, onChanged }) {
   const [edit, setEdit] = useState(false);
   const [err, setErr] = useState(null);
   async function remove() {
-    if (!window.confirm(`Delete the pattern "${p.name}"?`)) return;
+    if (!(await confirmDialog(`Delete the pattern "${p.name}"?`))) return;
     setErr(null);
     try { await api(`/syllabus/exam-patterns/${p.id}`, { method: 'DELETE' }); onChanged({ removed: p.id }); } catch (x) { setErr(x.message); }
   }

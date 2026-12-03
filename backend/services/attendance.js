@@ -25,7 +25,8 @@ const REGISTER_RULES = 'You read a photo of a paper attendance register from an 
   + 'whether they are marked absent (A, ab, a cross, a circle, a blank where others have P or a tick) or present (P, a tick, a signature). '
   + 'Match rows by roll number first, then by name (spellings may differ; names may be written in Roman, Gurmukhi or Devanagari). '
   + 'Never guess: a student you cannot find or read goes in "unsure". '
-  + 'Return {"absent": [ids], "unsure": [ids], "note": "<one short line about anything unclear, or empty>"}.';
+  + 'Return {"absent": [ids], "unsure": [ids], "note": "<one short line about anything unclear, or empty>"}. '
+  + 'The note is shown to the teacher: name students by roll number and name only, never by id.';
 
 /**
  * Claude reads the register and suggests who is absent. Returns
@@ -45,7 +46,7 @@ export async function readRegister(centreId, students, image, mediaType, date) {
   const known = new Set(students.map((s) => s.id));
   const ids = (v) => [...new Set((Array.isArray(v) ? v : []).map(Number).filter((n) => known.has(n)))];
   const absent = ids(out.absent);
-  return { absent, unsure: ids(out.unsure).filter((x) => !absent.includes(x)), note: typeof out.note === 'string' ? out.note.slice(0, 300) : '' };
+  return { absent, unsure: ids(out.unsure).filter((x) => !absent.includes(x)), note: cleanNote(out.note) };
 }
 
 /** Saves one day's register: everyone on the roster is present unless in absentIds. Returns the session id. */
@@ -76,4 +77,10 @@ export async function saveAttendance({ centreId, batch, section, date, absentIds
   } finally {
     client.release();
   }
+}
+
+/** The AI's note for the teacher, without database ids such as "(id 155)" or "id: 155". */
+export function cleanNote(note) {
+  if (typeof note !== 'string') return '';
+  return note.replace(/\s*\(\s*id[:#\s]*\d+\s*\)/gi, '').replace(/\bid[:#\s]*\d+\b,?\s*/gi, '').replace(/\s{2,}/g, ' ').trim().slice(0, 300);
 }

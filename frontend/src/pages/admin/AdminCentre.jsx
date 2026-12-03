@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, fmtDate, PLAN_LABEL } from '../../api.js';
 import { ErrorNote, Loading, Stat, useApi } from '../../components/ui.jsx';
+import { confirmDialog } from '../../components/confirm.jsx';
 
 const ROLE = { owner: 'Owner', academic_head: 'Academic head', teacher: 'Teacher' };
 const KIND = { test_open: 'Test link', practice: 'Practice link', result_parent: 'Result to parent', teacher_report: 'Teacher report', otp: 'Login code', reply: 'Reply', inbound: 'Received', admin_test: 'Test message' };
@@ -77,7 +78,7 @@ function WhatsAppForm({ centreId, info, onSaved }) {
         <div><label className="label" htmlFor="wt">Permanent access token</label><input id="wt" name="wa-access-token" type="text" className="input font-mono" style={{ WebkitTextSecurity: 'disc' }} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} data-lpignore="true" data-1p-ignore="true" value={f.accessToken} onChange={set('accessToken')} placeholder={info.connected ? 'leave blank to keep the saved one' : ''} required={!info.connected} /></div>
         <div className="flex flex-wrap gap-2 sm:col-span-2">
           <button className="btn-primary" disabled={busy}>{busy ? 'Checking with Meta…' : info.connected ? 'Update' : 'Connect'}</button>
-          {info.connected && <button type="button" className="btn-ghost" disabled={busy} onClick={() => window.confirm('Disconnect WhatsApp? Nothing will be sent until it is connected again.') && run(async () => { await api(`/admin/centres/${centreId}/whatsapp`, { method: 'DELETE' }); onSaved(); })}>Disconnect</button>}
+          {info.connected && <button type="button" className="btn-ghost" disabled={busy} onClick={async () => (await confirmDialog('Disconnect WhatsApp? Nothing will be sent until it is connected again.')) && run(async () => { await api(`/admin/centres/${centreId}/whatsapp`, { method: 'DELETE' }); onSaved(); })}>Disconnect</button>}
         </div>
       </form>
       {info.connected && (

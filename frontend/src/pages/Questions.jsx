@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api, getSession } from '../api.js';
 import { CsvBox, ErrorNote, Loading, useApi } from '../components/ui.jsx';
+import { confirmDialog } from '../components/confirm.jsx';
 
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 const DIFF = { 1: 'Easy', 2: 'Medium', 3: 'Hard' };
@@ -51,7 +52,7 @@ export default function Questions() {
     const from = topicsById.get(Number(merge.fromId));
     const into = topicsById.get(Number(merge.intoId));
     if (!from || !into || from.id === into.id) { setErr('Pick two different topics'); return; }
-    if (!window.confirm(`Move all questions of "${from.subject} · ${from.name}" into "${into.subject} · ${into.name}" and delete "${from.name}"?`)) return;
+    if (!(await confirmDialog(`Move all questions of "${from.subject} · ${from.name}" into "${into.subject} · ${into.name}" and delete "${from.name}"?`))) return;
     try { const r = await api('/syllabus/topics/merge', { method: 'POST', body: { fromId: from.id, intoId: into.id } }); setMsg(`Merged. ${r.questions_moved} questions moved.`); setMerge(null); reload(); }
     catch (x) { setErr(x.message); }
   }

@@ -36,3 +36,9 @@ test('the AI answer is checked: known topics only, syllabus order, at most 3 cla
 test('without AI: one class per topic, named after it', () => {
   assert.deepEqual(simpleClasses(topics).map((c) => c.title), ['Percentages', 'Syllogism', 'Cloze Test']);
 });
+
+test('teachingDates: classes already on a day use up "classes a day"', () => {
+  assert.deepEqual(teachingDates('2026-12-07', 3, { taken: { '2026-12-07': 1 } }), ['2026-12-08', '2026-12-09', '2026-12-10']);
+  assert.deepEqual(teachingDates('2026-12-07', 3, { perDay: 2, taken: { '2026-12-07': 1 } }), ['2026-12-07', '2026-12-08', '2026-12-08']);
+  assert.deepEqual(teachingDates('2026-12-24', 2, { skip: ['2026-12-25'] }), ['2026-12-24', '2026-12-26']);
+});

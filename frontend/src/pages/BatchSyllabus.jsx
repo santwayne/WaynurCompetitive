@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { api, getSession } from '../api.js';
 import { Bar, ErrorNote, Loading, useApi } from '../components/ui.jsx';
 import { shrink } from './BatchAttendance.jsx';
+import { confirmDialog } from '../components/confirm.jsx';
 
 // The batch's syllabus (owner / academic head upload it) and the date-wise
 // class plan (teachers plan from the syllabus and mark classes done).
@@ -114,10 +115,20 @@ function SyllabusEditor({ batchId, current, allTopics, onSaved, onClose }) {
   );
 }
 
+// Fixed-date national holidays in the next 6 months, prefilled in "Holidays" (the owner edits the list;
+// festivals like Diwali and Holi change date every year, so they are added by hand).
+const FIXED_HOLIDAYS = [['01-26', 'Republic Day'], ['08-15', 'Independence Day'], ['10-02', 'Gandhi Jayanti'], ['12-25', 'Christmas']];
+function upcomingHolidays(from) {
+  const y = Number(from.slice(0, 4));
+  const end = new Date(`${from}T00:00:00Z`); end.setUTCMonth(end.getUTCMonth() + 6);
+  const last = end.toISOString().slice(0, 10);
+  return [y, y + 1].flatMap((yy) => FIXED_HOLIDAYS.map(([md]) => `${yy}-${md}`)).filter((d) => d >= from && d <= last).sort();
+}
+
 // AI class plan: the syllabus → a date-wise schedule the owner / teacher can
 // change row by row before saving. Nothing is saved until "Save class plan".
 function PlanGenerator({ batch, syllabus, staff, defaultTeacher, onSaved, onClose }) {
-  const [opt, setOpt] = useState({ startDate: todayIST(), weekdays: [1, 2, 3, 4, 5, 6], perDay: 1, section: '', teacherId: String(defaultTeacher ?? ''), includePlanned: false });
+  const [opt, setOpt] = useState({ startDate: todayIST(), weekdays: [1, 2, 3, 4, 5, 6], perDay: 1, section: '', teacherId: String(defaultTeacher ?? ''), includePlanned: false, holidays: upcomingHolidays(todayIST()).join(', ') });
   const [rows, setRows] = useState(null);
   const [ai, setAi] = useState(false);
   const [err, setErr] = useState(null);
@@ -130,7 +141,7 @@ function PlanGenerator({ batch, syllabus, staff, defaultTeacher, onSaved, onClos
   async function generate() {
     setErr(null); setBusy(true);
     try {
-      const r = await api(`/classes/batches/${batch.id}/plans/generate`, { method: 'POST', body: { ...opt, perDay: Number(opt.perDay), teacherId: opt.teacherId ? Number(opt.teacherId) : null, section: opt.section || null } });
+      const r = await api(`/classes/batches/${batch.id}/plans/generate`, { method: 'POST', body: { ...opt, holidays: undefined, skipDates: opt.holidays.split(/[\s,;]+/).filter(Boolean), perDay: Number(opt.perDay), teacherId: opt.teacherId ? Number(opt.teacherId) : null, section: opt.section || null } });
       setAi(r.ai);
       setRows(r.classes.map((c, i) => ({ key: i, classDate: c.class_date, topicId: c.topic_id ? String(c.topic_id) : '', title: c.title, status: c.status })));
     } catch (x) { setErr(x.message); } finally { setBusy(false); }
@@ -175,6 +186,11 @@ function PlanGenerator({ batch, syllabus, staff, defaultTeacher, onSaved, onClos
             {WEEKDAYS.map(([d, name]) => <label key={d} className="flex items-center gap-1"><input type="checkbox" checked={opt.weekdays.includes(d)} onChange={() => toggleDay(d)} />{name}</label>)}
             <label className="ml-4 flex items-center gap-1 text-ink-soft"><input type="checkbox" checked={opt.includePlanned} onChange={setO('includePlanned')} />Include topics already planned</label>
           </div>
+        </div>
+        <div className="sm:col-span-2 lg:col-span-4">
+          <label className="label" htmlFor="gh">Holidays (no class), as YYYY-MM-DD separated by commas</label>
+          <input id="gh" className="input" value={opt.holidays} onChange={setO('holidays')} placeholder="2026-12-25, 2027-01-26" />
+          <p className="mt-1 text-xs text-ink-soft">National holidays are filled in. Add festival days (Diwali, Holi, Gurpurab…) and centre leave. Days that already have classes count towards "Classes a day".</p>
         </div>
       </div>
       <button type="button" className="btn-primary" disabled={busy} onClick={generate}>{busy && !rows ? 'Making the plan…' : rows ? 'Make it again' : 'Make class plan with AI'}</button>
@@ -297,7 +313,7 @@ export default function BatchSyllabus() {
       </td>
       <td className="whitespace-nowrap py-2 text-sm font-semibold">
         <button className="mr-3 text-terracotta" onClick={() => setEditPlan(p)}>Edit</button>
-        <button className="text-destructive" onClick={() => window.confirm('Delete this class from the plan?') && act(() => api(`/classes/plans/${p.id}`, { method: 'DELETE' }))}>Delete</button>
+        <button className="text-destructive" onClick={async () => (await confirmDialog('Delete this class from the plan?')) && act(() => api(`/classes/plans/${p.id}`, { method: 'DELETE' }))}>Delete</button>
       </td>
     </tr>
   );

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api } from '../../api.js';
 import { ErrorNote, Loading, useApi } from '../../components/ui.jsx';
+import { confirmDialog } from '../../components/confirm.jsx';
 
 // The Claude API key used for the AI features (next-class plan wording,
 // practice hints) of every centre on the AI plan. Stored encrypted; only a
@@ -31,7 +32,7 @@ export default function AdminSettings() {
     const r = await api('/admin/settings/ai/test', { method: 'POST' });
     if (r.ok) setNote('Test passed: Claude answered with this key and model.'); else setErr(r.error);
   });
-  const remove = () => window.confirm('Remove the saved Claude API key? AI features fall back to plain templates (or the server key, if one is set).')
+  const remove = async () => (await confirmDialog('Remove the saved Claude API key? AI features fall back to plain templates (or the server key, if one is set).'))
     && run('remove', async () => { await api('/admin/settings/ai', { method: 'DELETE' }); reload(); setNote('Key removed.'); });
 
   if (error) return <ErrorNote error={error} />;
