@@ -179,6 +179,41 @@ test('syllabus: topics with a description (what each covers), from text and from
   assert.match(docx.body.error, /save it as PDF|save as PDF/i);
 });
 
+test('syllabus: a second file does not duplicate a topic written under another subject name, nor overwrite its description', { skip }, async () => {
+  const before = await request(app).get(`/api/classes/batches/${S.batch}/syllabus`).set(auth(S.owner));
+  const ids = before.body.topics.map((t) => t.topic_id);
+  const put = await request(app).put(`/api/classes/batches/${S.batch}/syllabus`).set(auth(S.owner))
+    .send({ topicIds: ids, add: 'General Intelligence (Reasoning): Series — just letter series\nQuantitative Aptitude: Percentages — other words\nGeneral Intelligence & Reasoning: Analogy — word analogy' });
+  assert.equal(put.status, 200, JSON.stringify(put.body));
+  const names = put.body.topics.map((t) => `${t.subject} · ${t.name}`);
+  assert.equal(names.filter((n) => n.endsWith('· Series')).length, 1, 'Series once');
+  assert.ok(names.includes('Reasoning · Analogy'), 'a new topic under the known subject keeps its spelling');
+  const by = Object.fromEntries(put.body.topics.map((t) => [t.name, t]));
+  assert.equal(by.Series.description, 'number and letter series', 'existing description kept');
+  assert.equal(by.Percentages.description, 'Basics, successive change');
+  assert.equal(by.Analogy.description, 'word analogy', 'a new topic gets its description');
+  // Editing the description in the box still changes it.
+  const edit = await request(app).put(`/api/classes/batches/${S.batch}/syllabus`).set(auth(S.owner))
+    .send({ topicIds: put.body.topics.map((t) => t.topic_id), descriptions: { [by.Series.topic_id]: 'Number series, letter series, missing term' } });
+  assert.equal(edit.body.topics.find((t) => t.name === 'Series').description, 'Number series, letter series, missing term');
+});
+
+test('class plan: holidays get no class, and a day that already has a class counts towards "classes a day"', { skip }, async () => {
+  const syl = (await request(app).get(`/api/classes/batches/${S.batch}/syllabus`).set(auth(S.owner))).body;
+  const one = await request(app).post(`/api/classes/batches/${S.batch}/plans`).set(auth(S.owner))
+    .send({ classDate: '2027-03-01', topicId: syl.topics[0].topic_id }); // a Monday
+  assert.equal(one.status, 201, JSON.stringify(one.body));
+  const g = await request(app).post(`/api/classes/batches/${S.batch}/plans/generate`).set(auth(S.owner))
+    .send({ startDate: '2027-03-01', perDay: 1, includePlanned: true, skipDates: ['2027-03-02'] });
+  assert.equal(g.status, 200, JSON.stringify(g.body));
+  const dates = g.body.classes.map((c) => c.class_date);
+  assert.ok(!dates.includes('2027-03-01'), 'Monday already has its one class');
+  assert.ok(!dates.includes('2027-03-02'), 'holiday skipped');
+  assert.equal(dates[0], '2027-03-03');
+  const bad = await request(app).post(`/api/classes/batches/${S.batch}/plans/generate`).set(auth(S.owner)).send({ skipDates: ['25 Dec'] });
+  assert.equal(bad.status, 400);
+});
+
 test('Super Admin test message is a template (falls back to hello_world); the log stores Meta\'s approved text', { skip }, async () => {
   S.admin = (await request(app).post('/api/admin/login').send({ email: 'admin@waynur.com', password: 'super-secret-pass' })).body.token;
   const c = await request(app).put(`/api/admin/centres/${S.centre}/whatsapp`).set(auth(S.admin)).send({ phoneNumberId: PHONE_ID, accessToken: TOKEN, number: '+91 98140 00000', wabaId: WABA });

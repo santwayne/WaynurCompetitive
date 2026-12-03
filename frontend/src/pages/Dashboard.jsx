@@ -4,6 +4,7 @@ import { api, getSession, studentLoginLink, updateSession, fmtMarks } from '../a
 import { Bar, ErrorNote, Loading, useApi } from '../components/ui.jsx';
 import { STATUS_LABEL, STATUS_STYLE } from './BatchSyllabus.jsx';
 import { shrink } from './BatchAttendance.jsx';
+import { confirmDialog } from '../components/confirm.jsx';
 
 const todayIST = () => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
 
@@ -66,7 +67,7 @@ export default function Dashboard() {
   async function add(e) {
     e.preventDefault(); setErr(null);
     // Without a pattern a batch's tests are +1 with no negative marking.
-    if (f.examPatternId === 'none' && !window.confirm('No exam pattern: tests in this batch will give +1 per correct answer and no negative marking. Continue?')) return;
+    if (f.examPatternId === 'none' && !(await confirmDialog('No exam pattern: tests in this batch will give +1 per correct answer and no negative marking. Continue?'))) return;
     try {
       await api('/centre/batches', { method: 'POST', body: { name: f.name, examPatternId: f.examPatternId && f.examPatternId !== 'none' ? Number(f.examPatternId) : null } });
       setF({ name: '', examPatternId: '' }); reload();

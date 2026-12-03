@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { Bar, ErrorNote, Loading, useApi } from '../components/ui.jsx';
+import { confirmDialog } from '../components/confirm.jsx';
 
 // The monthly progress report. Nobody makes it by hand: on the 1st of every
 // month it is made automatically (with a short note per student written by
@@ -49,8 +50,8 @@ export default function BatchProgress() {
           <>
             <p><strong>Waiting for OK.</strong> Sent to {approvers} on WhatsApp. Read the notes below; parents get exactly this.</p>
             <div className="flex flex-wrap gap-2">
-              <button className="btn-primary" disabled={!!busy} onClick={() => window.confirm(`Send the report to ${p.averages.parents} parents?`) && decide('approve')}>{busy === 'approve' ? 'Sending…' : `Approve and send to ${p.averages.parents} parents`}</button>
-              <button className="btn-ghost" disabled={!!busy} onClick={() => window.confirm('Stop this report? Parents will not get it.') && decide('cancel')}>Stop</button>
+              <button className="btn-primary" disabled={!!busy} onClick={async () => (await confirmDialog(`Send the report to ${p.averages.parents} parents?`)) && decide('approve')}>{busy === 'approve' ? 'Sending…' : `Approve and send to ${p.averages.parents} parents`}</button>
+              <button className="btn-ghost" disabled={!!busy} onClick={async () => (await confirmDialog('Stop this report? Parents will not get it.')) && decide('cancel')}>Stop</button>
             </div>
           </>
         )}

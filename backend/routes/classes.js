@@ -90,7 +90,12 @@ router.put('/batches/:id/syllabus', requireLead, route(async (req, res) => {
     for (const t of add) {
       const id = await ensureTopic(client, req.user.centre_id, t.subject, t.name);
       all.push(id);
-      if (t.description && String(t.description).trim()) setNotes.set(id, descOf(t.description));
+      // A topic the centre already has keeps its description: topics are shared by every batch,
+      // so a second syllabus file only fills in a description that is still empty.
+      if (t.description && String(t.description).trim()) {
+        const cur = (await client.query('SELECT notes FROM topics WHERE id = $1', [id])).rows[0]?.notes;
+        if (!cur || !String(cur).trim()) setNotes.set(id, descOf(t.description));
+      }
     }
     for (const [k, v] of Object.entries(descs)) setNotes.set(intId(k, 'topic'), descOf(v));
     const order = [...new Set(all)];
@@ -238,7 +243,8 @@ router.post('/batches/:id/plans', route(async (req, res) => {
   res.status(201).json({ plan: (await pool.query(`${PLAN_SELECT} WHERE p.id = $1`, [rows[0].id])).rows[0] });
 }));
 
-// POST /api/classes/batches/:id/plans/generate — { startDate?, weekdays?: [1..6], perDay?: 1, section?, teacherId?, includePlanned? }
+// POST /api/classes/batches/:id/plans/generate — { startDate?, weekdays?: [1..6], perDay?: 1, section?, teacherId?, includePlanned?, skipDates?: ['2026-12-25'] }
+// Days in skipDates (holidays) get no class; classes already planned on a day count towards perDay.
 // A draft class plan from the batch syllabus (Claude when available). Nothing
 // is saved: the page shows it as an editable table and saves it with /plans/bulk.
 router.post('/batches/:id/plans/generate', route(async (req, res) => {
@@ -253,7 +259,16 @@ router.post('/batches/:id/plans/generate', route(async (req, res) => {
   if (!syl.topics.length) throw bad('Upload the syllabus first');
   const todo = syl.topics.filter((t) => !t.covered_on && (b.includePlanned || !t.planned_on));
   if (!todo.length) throw bad('Every syllabus topic is already covered or planned. Tick "include planned topics" to plan them again.');
-  const draft = await draftClassPlan(req.user.centre_id, { batchName: batch.name, topics: todo, start, weekdays, perDay });
+  const skipDates = (Array.isArray(b.skipDates) ? b.skipDates : String(b.skipDates || '').split(/[\s,;]+/))
+    .filter(Boolean).slice(0, 100).map((d) => isoDate(d, 'Holiday date'));
+  // Classes this batch (or section) already has on a day count towards "classes a day".
+  const { rows: busy } = await pool.query(
+    `SELECT to_char(class_date, 'YYYY-MM-DD') AS d, count(*)::int AS n FROM class_plans
+      WHERE batch_id = $1 AND class_date >= $2 AND status <> 'cancelled'
+        AND (section IS NULL OR $3::text IS NULL OR section = $3)
+      GROUP BY class_date`, [batch.id, start, section]);
+  const taken = Object.fromEntries(busy.map((r) => [r.d, r.n]));
+  const draft = await draftClassPlan(req.user.centre_id, { batchName: batch.name, topics: todo, start, weekdays, perDay, skipDates, taken });
   const teacherId = b.teacherId ? await ownStaff(req.user.centre_id, b.teacherId) : (isTeacher(req.user) ? req.user.user_id : null);
   res.json({ ...draft, section, teacher_id: teacherId, skipped: syl.topics.length - todo.length });
 }));

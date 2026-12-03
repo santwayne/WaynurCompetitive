@@ -107,16 +107,36 @@ export function topicKey(v) {
     .filter(Boolean).map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w)).join(' ');
 }
 
+// Subject names written differently in syllabus files that mean the same subject.
+const SUBJECT_ALIASES = [
+  ['reasoning', ['reasoning', 'general intelligence', 'general intelligence and reasoning', 'logical reasoning', 'reasoning ability', 'mental ability']],
+  ['quant', ['quant', 'quantitative aptitude', 'quantitative ability', 'numerical ability', 'math', 'maths', 'mathematic', 'elementary mathematic', 'arithmetic']],
+  ['english', ['english', 'english language', 'english comprehension', 'english language and comprehension', 'general english']],
+  ['ga', ['ga', 'gk', 'general awareness', 'general knowledge', 'general studie', 'gs', 'current affair', 'general awareness and current affair']],
+  ['science', ['science', 'general science']],
+];
+const ALIAS = new Map(SUBJECT_ALIASES.flatMap(([k, names]) => names.map((n) => [topicKey(n), k])));
+/** One key per subject: "General Intelligence (Reasoning)", "Reasoning" and "General Intelligence & Reasoning" are the same. */
+export function subjectKey(v) {
+  const full = topicKey(v);
+  if (ALIAS.has(full)) return ALIAS.get(full);
+  const inner = String(v ?? '').match(/\(([^)]+)\)/)?.[1];
+  if (inner && ALIAS.has(topicKey(inner))) return ALIAS.get(topicKey(inner));
+  const outer = topicKey(String(v ?? '').replace(/\([^)]*\)/g, ' '));
+  if (ALIAS.has(outer)) return ALIAS.get(outer);
+  return full;
+}
+
 export async function ensureTopic(db, centreId, subject, name) {
   const s = text(subject, 'Subject', { max: 80 }).replace(/\s+/g, ' ');
   const n = text(name, 'Topic', { max: 120 }).replace(/\s+/g, ' ');
   const { rows: all } = await db.query('SELECT id, subject, name FROM topics WHERE centre_id = $1 ORDER BY id', [centreId]);
-  const sk = topicKey(s);
+  const sk = subjectKey(s);
   const nk = topicKey(n);
-  const same = all.find((t) => topicKey(t.subject) === sk && topicKey(t.name) === nk);
+  const same = all.find((t) => subjectKey(t.subject) === sk && topicKey(t.name) === nk);
   if (same) return same.id;
-  // A known subject keeps its first spelling too ("math" → "Maths").
-  const subj = all.find((t) => topicKey(t.subject) === sk)?.subject ?? s;
+  // A known subject keeps its first spelling too ("math" → "Maths", "General Intelligence (Reasoning)" → "Reasoning").
+  const subj = all.find((t) => subjectKey(t.subject) === sk)?.subject ?? s;
   const { rows } = await db.query(
     `INSERT INTO topics (centre_id, subject, name) VALUES ($1,$2,$3)
      ON CONFLICT (centre_id, subject, name) DO UPDATE SET subject = EXCLUDED.subject RETURNING id`,

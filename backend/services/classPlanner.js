@@ -20,14 +20,17 @@ const addDays = (iso, n) => {
 };
 const weekday = (iso) => new Date(`${iso}T00:00:00Z`).getUTCDay();
 
-/** The next `count` teaching dates from `start` (inclusive) on the given weekdays, `perDay` classes a day. */
-export function teachingDates(start, count, { weekdays = [1, 2, 3, 4, 5, 6], perDay = 1, skip = [] } = {}) {
+/**
+ * The next `count` teaching dates from `start` (inclusive) on the given weekdays, `perDay` classes a day.
+ * `skip`: holidays. `taken`: { 'YYYY-MM-DD': classes already planned that day } (they use up perDay).
+ */
+export function teachingDates(start, count, { weekdays = [1, 2, 3, 4, 5, 6], perDay = 1, skip = [], taken = {} } = {}) {
   const days = new Set(weekdays.length ? weekdays : [1, 2, 3, 4, 5, 6]);
   const off = new Set(skip);
   const out = [];
   let d = start;
   for (let guard = 0; out.length < count && guard < 3000; guard += 1) {
-    if (days.has(weekday(d)) && !off.has(d)) for (let k = 0; k < perDay && out.length < count; k += 1) out.push(d);
+    if (days.has(weekday(d)) && !off.has(d)) for (let k = taken[d] || 0; k < perDay && out.length < count; k += 1) out.push(d);
     d = addDays(d, 1);
   }
   return out;
@@ -62,7 +65,7 @@ export function cleanAiClasses(topics, answer) {
  * topics: the batch's syllabus rows still to teach [{ topic_id, subject, name }] in order.
  * Returns { classes: [{ class_date, topic_id, subject, topic, title, status }], ai: bool }.
  */
-export async function draftClassPlan(centreId, { batchName, topics, start, weekdays, perDay, skipDates = [] }) {
+export async function draftClassPlan(centreId, { batchName, topics, start, weekdays, perDay, skipDates = [], taken = {} }) {
   if (!topics.length) return { classes: [], ai: false };
   let classes = null;
   let ai = false;
@@ -82,7 +85,7 @@ export async function draftClassPlan(centreId, { batchName, topics, start, weekd
   }
   if (!classes) classes = simpleClasses(topics);
   classes = classes.slice(0, MAX_CLASSES);
-  const dates = teachingDates(start, classes.length, { weekdays, perDay, skip: skipDates });
+  const dates = teachingDates(start, classes.length, { weekdays, perDay, skip: skipDates, taken });
   const byId = new Map(topics.map((t) => [t.topic_id, t]));
   return {
     ai,

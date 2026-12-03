@@ -89,6 +89,17 @@ cd ../frontend && npm ci && npm run build      # serve frontend/dist with nginx
 ```
 nginx should serve `frontend/dist` and send `/api/` to `127.0.0.1:4100`. Set `CORS_ORIGINS` only if the frontend is on a different domain.
 
+On the live server nginx serves `/var/www/waynur-competitive`, so after `npm run build` copy the build there:
+```bash
+sudo rsync -a --delete ~/WaynurCompetitive/frontend/dist/ /var/www/waynur-competitive/
+```
+So that browsers pick up a new build without a hard refresh, never cache `index.html` (the hashed files in `assets/` can be cached for long). In the nginx `server` block:
+```nginx
+location = /index.html { add_header Cache-Control "no-cache"; }
+location /assets/ { add_header Cache-Control "public, max-age=31536000, immutable"; }
+location / { try_files $uri /index.html; }
+```
+
 ## CSV formats
 - Students (into a batch): `name,phone,roll_no,parent_phone,parent_name` (parent columns optional)
 - Questions: `subject,topic,question,option_a,option_b,option_c,option_d,answer,explanation,difficulty` (answer = A–D, required; difficulty = 1 easy / 2 medium / 3 hard, or the words, empty = medium)

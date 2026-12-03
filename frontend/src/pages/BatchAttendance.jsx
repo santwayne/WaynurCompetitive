@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { ErrorNote, Loading, useApi } from '../components/ui.jsx';
+import { confirmDialog } from '../components/confirm.jsx';
 
 // Attendance for one batch and day: take a photo of the paper register (Claude
 // ticks who is absent), check the ticks, save, then send to parents. Teachers
@@ -128,7 +129,7 @@ export default function BatchAttendance() {
         <div className="flex flex-wrap gap-2 pt-2">
           <button className="btn-ghost" disabled={!!busy || !att.students.length} onClick={() => save(false)}>{busy === 'save' ? 'Saving…' : 'Save'}</button>
           <button className="btn-primary" disabled={!!busy || !absent.size}
-            onClick={() => window.confirm(`Save and send the absent message to ${parents} parent${parents === 1 ? '' : 's'}?`) && save(true)}>
+            onClick={async () => (await confirmDialog(`Save and send the absent message to ${parents} parent${parents === 1 ? '' : 's'}?`)) && save(true)}>
             {busy === 'send' ? 'Sending…' : `Save and message ${parents} parent${parents === 1 ? '' : 's'}`}
           </button>
         </div>

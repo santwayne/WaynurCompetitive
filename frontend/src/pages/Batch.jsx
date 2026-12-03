@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, getSession, KIND_LABEL, fmtMarks } from '../api.js';
 import { CsvBox, ErrorNote, Loading, useApi } from '../components/ui.jsx';
+import { confirmDialog } from '../components/confirm.jsx';
 
 // One student row: edit details, move to another batch, take out of this
 // batch, or mark as "left coaching" (frees a place in the plan's limit).
@@ -65,9 +66,9 @@ function StudentRow({ s, batchId, sections, otherBatches, onDone, onError, onMes
         <div className="mt-1 flex flex-wrap gap-3 text-xs font-semibold">
           <button className="text-terracotta" onClick={() => { setF({ name: s.name, phone: s.phone, roll_no: s.roll_no || '', parent_name: s.parent_name || '', parent_phone: s.parent_phone || '', password: '', section: s.section || '' }); setMode('edit'); }}>Edit</button>
           {otherBatches.length > 0 && <button className="text-terracotta" onClick={() => setMode('move')}>Move to batch</button>}
-          <button className="text-ink-soft" onClick={() => window.confirm(`Take ${s.name} out of this batch? They stay in the centre and in other batches.`) && run(() => api(`/centre/batches/${batchId}/students/${s.id}`, { method: 'DELETE' }))}>Remove from batch</button>
+          <button className="text-ink-soft" onClick={async () => (await confirmDialog(`Take ${s.name} out of this batch? They stay in the centre and in other batches.`)) && run(() => api(`/centre/batches/${batchId}/students/${s.id}`, { method: 'DELETE' }))}>Remove from batch</button>
           {s.active
-            ? <button className="text-destructive" onClick={() => window.confirm(`Mark ${s.name} as left the coaching? They can no longer log in and no longer count in your student limit. Old results stay.`) && run(() => api(`/centre/students/${s.id}`, { method: 'PATCH', body: { active: false } }))}>Left coaching</button>
+            ? <button className="text-destructive" onClick={async () => (await confirmDialog(`Mark ${s.name} as left the coaching? They can no longer log in and no longer count in your student limit. Old results stay.`)) && run(() => api(`/centre/students/${s.id}`, { method: 'PATCH', body: { active: false } }))}>Left coaching</button>
             : <button className="text-terracotta" onClick={() => run(() => api(`/centre/students/${s.id}`, { method: 'PATCH', body: { active: true } }))}>Bring back</button>}
         </div>
       )}
@@ -81,7 +82,7 @@ function PatternEdit({ batch, patterns, onDone }) {
   const [ok, setOk] = useState(false);
   async function save() {
     setErr(null); setOk(false);
-    if (v === 'none' && !window.confirm('No exam pattern: new tests give +1 per correct answer and no negative marking. Continue?')) return;
+    if (v === 'none' && !(await confirmDialog('No exam pattern: new tests give +1 per correct answer and no negative marking. Continue?'))) return;
     try { await api(`/centre/batches/${batch.id}`, { method: 'PATCH', body: { examPatternId: v === 'none' ? null : Number(v) } }); setOk(true); onDone(); }
     catch (x) { setErr(x.message); }
   }
@@ -126,7 +127,7 @@ function SectionsEdit({ batch, onDone }) {
           <span key={x} className="inline-flex items-center gap-1 rounded-lg bg-secondary px-2 py-1 font-medium">
             {x}
             <button type="button" className="text-ink-soft hover:text-destructive" aria-label={`Remove section ${x}`}
-              onClick={() => window.confirm(`Remove section "${x}"? Its students stay in the batch with no section.`) && save(list.filter((y) => y !== x))}>×</button>
+              onClick={async () => (await confirmDialog(`Remove section "${x}"? Its students stay in the batch with no section.`)) && save(list.filter((y) => y !== x))}>×</button>
           </span>
         )) : <span className="text-ink-soft">None. The whole batch takes every test.</span>}
       </div>
