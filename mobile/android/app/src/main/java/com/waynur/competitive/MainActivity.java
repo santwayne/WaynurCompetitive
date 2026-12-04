@@ -4,6 +4,7 @@ import android.graphics.Color;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.WebView;
 
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -20,6 +21,10 @@ import com.getcapacitor.BridgeActivity;
  *
  * The WebView is kept inside the system bars (and above the keyboard), and the
  * bars get a white background with dark icons to match the app's header and footer.
+ *
+ * Every screen comes from the live website. The WebView's saved copy of the
+ * page is cleared on each start, so a website deploy shows in the app the next
+ * time it is opened (an old index.html kept loading the old screens).
  */
 public class MainActivity extends BridgeActivity {
     @Override
@@ -31,7 +36,8 @@ public class MainActivity extends BridgeActivity {
         bars.setAppearanceLightStatusBars(true);
         bars.setAppearanceLightNavigationBars(true);
 
-        View webView = getBridge().getWebView();
+        WebView webView = getBridge().getWebView();
+        webView.clearCache(true);
         ViewCompat.setOnApplyWindowInsetsListener(webView, (v, insets) -> {
             Insets sys = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
             Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
