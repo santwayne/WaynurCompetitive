@@ -6,6 +6,7 @@ import crypto from 'crypto';
 import { MagicLinkError, centreBlock, requireAuth, signToken, verifyMagic } from '../middleware/auth.js';
 import { sendLogged } from '../services/whatsapp.js';
 import { bad, normalizePhone, route, text } from '../services/util.js';
+import { centreBranding } from '../services/branding.js';
 
 const router = Router();
 const MIN_PASSWORD = 8;
@@ -57,7 +58,7 @@ router.post('/signup', onboardingLimiter, route(async (req, res) => {
     const user = u.rows[0];
     res.status(201).json({
       token: signToken({ kind: 'staff', user_id: user.id, centre_id: c.rows[0].id, role: user.role }),
-      user: { ...user, centre: c.rows[0] },
+      user: { ...user, centre: await centreBranding(c.rows[0].id) },
     });
   } catch (err) {
     await client.query('ROLLBACK');
@@ -83,7 +84,7 @@ router.post('/login', loginLimiter, route(async (req, res) => {
   if (!u.active || u.status !== 'active') return res.status(403).json({ error: 'This account is not active' });
   res.json({
     token: signToken({ kind: 'staff', user_id: u.id, centre_id: u.centre_id, role: u.role }),
-    user: { id: u.id, name: u.name, role: u.role, must_change_password: u.must_change_password, centre: { id: u.centre_id, name: u.centre_name, code: u.centre_code } },
+    user: { id: u.id, name: u.name, role: u.role, must_change_password: u.must_change_password, centre: await centreBranding(u.centre_id) },
   });
 }));
 
@@ -115,7 +116,7 @@ router.post('/student-login', loginLimiter, route(async (req, res) => {
   if (!s.active || s.status !== 'active') return res.status(403).json({ error: 'This account is not active' });
   res.json({
     token: signToken({ kind: 'student', student_id: s.id, centre_id: s.centre_id }),
-    student: { id: s.id, name: s.name, centre: { id: s.centre_id, name: s.centre_name, code: s.centre_code } },
+    student: { id: s.id, name: s.name, centre: await centreBranding(s.centre_id) },
   });
 }));
 
@@ -167,7 +168,7 @@ router.post('/student-otp/verify', loginLimiter, route(async (req, res) => {
   if (!s) return fail();
   res.json({
     token: signToken({ kind: 'student', student_id: s.id, centre_id: s.centre_id }),
-    student: { id: s.id, name: s.name, centre: { id: s.centre_id, name: s.centre_name, code: s.centre_code } },
+    student: { id: s.id, name: s.name, centre: await centreBranding(s.centre_id) },
   });
 }));
 
@@ -233,7 +234,7 @@ router.post('/magic', magicLinkLimiter, route(async (req, res) => {
   }
   res.json({
     token: signToken({ kind: 'student', student_id: s.id, centre_id: s.centre_id }),
-    student: { id: s.id, name: s.name, centre: { id: s.centre_id, name: s.centre_name, code: s.centre_code } },
+    student: { id: s.id, name: s.name, centre: await centreBranding(s.centre_id) },
     path,
     notice,
   });
@@ -247,18 +248,67 @@ router.get('/centre/:code', route(async (req, res) => {
   res.json({ centre: rows[0] });
 }));
 
+// GET /api/auth/me — who is logged in, for the profile page and the header
+// (institute name and logo are read fresh, so a new logo shows without logging in again).
 router.get('/me', requireAuth, route(async (req, res) => {
   if (req.user.kind === 'super_admin') {
     const a = await pool.query('SELECT id, name, email FROM super_admins WHERE id = $1', [req.user.admin_id]);
     return res.json({ kind: 'super_admin', admin: a.rows[0] });
   }
-  const c = await pool.query('SELECT id, name, city, code FROM centres WHERE id = $1', [req.user.centre_id]);
+  const centre = await centreBranding(req.user.centre_id);
   if (req.user.kind === 'staff') {
-    const u = await pool.query('SELECT id, name, email, role, must_change_password FROM users WHERE id = $1', [req.user.user_id]);
-    return res.json({ kind: 'staff', user: u.rows[0], centre: c.rows[0] });
+    const u = await pool.query('SELECT id, name, email, phone, role, must_change_password FROM users WHERE id = $1', [req.user.user_id]);
+    return res.json({ kind: 'staff', user: u.rows[0], centre });
   }
-  const s = await pool.query('SELECT id, name, phone FROM students WHERE id = $1', [req.user.student_id]);
-  res.json({ kind: 'student', student: s.rows[0], centre: c.rows[0] });
+  const s = await pool.query('SELECT id, name, phone, email, roll_no FROM students WHERE id = $1', [req.user.student_id]);
+  res.json({ kind: 'student', student: s.rows[0], centre });
+}));
+
+// PATCH /api/auth/profile — the person's own details.
+//  Staff: { email, currentPassword } (email is the login, so the password is asked);
+//         { name, phone } only for the owner. Others ask the owner: a teacher's
+//         number is their WhatsApp for reports and commands.
+//  Student: { email } (optional). Name and mobile number are set by the centre:
+//           the number is the login and gets the WhatsApp links.
+const LOCKED = 'Only the centre owner can change this. Please ask them.';
+router.patch('/profile', requireAuth, route(async (req, res) => {
+  const b = req.body || {};
+  if (req.user.kind === 'student') {
+    if (b.name !== undefined || b.phone !== undefined) return res.status(403).json({ error: 'Your name and mobile number are set by your centre. Please ask them to change it.' });
+    if (b.email !== undefined) {
+      const e = String(b.email || '').trim() ? email(b.email) : null;
+      await pool.query('UPDATE students SET email = $1 WHERE id = $2 AND centre_id = $3', [e, req.user.student_id, req.user.centre_id]);
+    }
+    const s = await pool.query('SELECT id, name, phone, email, roll_no FROM students WHERE id = $1', [req.user.student_id]);
+    return res.json({ kind: 'student', student: s.rows[0], centre: await centreBranding(req.user.centre_id) });
+  }
+  if (req.user.kind !== 'staff') return res.status(403).json({ error: 'Not available for this account' });
+  const cur = (await pool.query('SELECT id, name, email, phone, role, password_hash FROM users WHERE id = $1 AND centre_id = $2',
+    [req.user.user_id, req.user.centre_id])).rows[0];
+  const owner = cur.role === 'owner';
+  let { name, phone, email: mail } = cur;
+  if (b.name !== undefined) {
+    const n = text(b.name, 'Name', { max: 120 });
+    if (n !== cur.name && !owner) return res.status(403).json({ error: LOCKED });
+    name = n;
+  }
+  if (b.phone !== undefined) {
+    const p = String(b.phone || '').trim() ? normalizePhone(b.phone) : null;
+    if (String(b.phone || '').trim() && !p) throw bad('Phone number must be a 10-digit mobile number');
+    if (p !== cur.phone && !owner) return res.status(403).json({ error: LOCKED });
+    phone = p;
+  }
+  if (b.email !== undefined) {
+    const e = email(b.email);
+    if (e !== cur.email) {
+      if (!(await bcrypt.compare(String(b.currentPassword || ''), cur.password_hash))) throw bad('Enter your current password to change your login email');
+      if ((await pool.query('SELECT 1 FROM users WHERE email = $1 AND id <> $2', [e, cur.id])).rowCount) throw bad('That email already has an account');
+      mail = e;
+    }
+  }
+  const { rows } = await pool.query('UPDATE users SET name = $1, phone = $2, email = $3 WHERE id = $4 RETURNING id, name, email, phone, role, must_change_password',
+    [name, phone, mail, cur.id]);
+  res.json({ kind: 'staff', user: rows[0], centre: await centreBranding(req.user.centre_id) });
 }));
 
 export default router;

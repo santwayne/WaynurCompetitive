@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api, getSession, setSession, updateSession } from '../api.js';
 import { ErrorNote } from '../components/ui.jsx';
+import { InstituteBrand } from '../components/brand.jsx';
 
 // Shown on first login (and after a password reset): the person must choose
 // their own password before they can use the app.
@@ -21,11 +22,11 @@ export default function ChangePassword() {
     } catch (x) { setErr(x.message); setBusy(false); }
   }
   return (
-    <main className="flex min-h-screen items-center justify-center px-4">
+    <main className="screen-safe flex min-h-screen items-center justify-center">
       <form onSubmit={save} className="card w-full max-w-sm space-y-4">
         <div>
-          <div className="font-display text-xl font-semibold text-terracotta">Waynur <span className="text-ink">Competitive</span></div>
-          <h1 className="mt-1 text-sm text-ink-soft">{s?.mustChange ? `Welcome${s?.name ? `, ${s.name}` : ''}. Please set your own password to continue.` : 'Change your password'}</h1>
+          <InstituteBrand centre={s?.centre} logoUrl={s?.logoUrl} />
+          <h1 className="mt-3 text-sm text-ink-soft">{s?.mustChange ? `Welcome${s?.name ? `, ${s.name}` : ''}. Please set your own password to continue.` : 'Change your password'}</h1>
         </div>
         <ErrorNote error={err} />
         <div><label className="label" htmlFor="cur">Password you were given</label><input id="cur" type="password" className="input" autoComplete="current-password" value={f.currentPassword} onChange={set('currentPassword')} required /></div>

@@ -1,7 +1,10 @@
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { BookOpen, Building2, FileText, GraduationCap, LayoutGrid, LogOut, MessageCircle, Settings, Users } from 'lucide-react';
+import { BookOpen, Building2, FileText, GraduationCap, LayoutGrid, LogOut, MessageCircle, Settings, UserRound, Users } from 'lucide-react';
 import { getSession, setSession } from './api.js';
 import { inApp } from './native.js';
+import { InstituteBrand, PoweredBy, WaynurLogo, useBranding } from './components/brand.jsx';
+import Profile from './pages/Profile.jsx';
+import CentreSettings from './pages/CentreSettings.jsx';
 import Login from './pages/Login.jsx';
 import Signup from './pages/Signup.jsx';
 import Dashboard from './pages/Dashboard.jsx';
@@ -29,28 +32,57 @@ import AdminPatterns from './pages/admin/AdminPatterns.jsx';
 import AdminTemplates from './pages/admin/AdminTemplates.jsx';
 import AdminSettings from './pages/admin/AdminSettings.jsx';
 
+// One layout for every role after login. Header and footer keep clear of the
+// phone's status bar / notch and the navigation bar (safe-area padding), so on
+// the Android app the header no longer runs under the status bar and the last
+// row is not hidden behind the back / home buttons.
 function Shell({ links, children }) {
   const s = getSession();
   const nav = useNavigate();
+  const brand = useBranding();
+  const admin = s?.kind === 'super_admin';
+  const logout = () => { setSession(null); nav(admin ? '/admin/login' : inApp() ? '/app' : '/login'); };
+  const initials = (s?.name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
+  const linkClass = ({ isActive }) => `flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 font-medium ${isActive ? 'bg-secondary text-ink' : 'text-ink-soft hover:bg-secondary'}`;
+  const navLinks = links.map(({ to, label, icon: Icon }) => (
+    <NavLink key={to} to={to} end={to === '/' || to === '/admin'} className={linkClass}>
+      <Icon size={16} aria-hidden="true" />{label}
+    </NavLink>
+  ));
   return (
-    <div className="min-h-screen">
-      <header className="border-b border-border bg-card">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
-          <div className="font-display text-lg font-semibold text-terracotta">Waynur <span className="text-ink">Competitive</span>{s?.kind === 'super_admin' && <span className="ml-2 rounded bg-ink px-1.5 py-0.5 align-middle text-xs text-card">Super Admin</span>}</div>
-          <nav className="flex flex-wrap gap-1 text-sm">
-            {links.map(({ to, label, icon: Icon }) => (
-              <NavLink key={to} to={to} end={to === '/' || to === '/admin'} className={({ isActive }) => `flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium ${isActive ? 'bg-secondary text-ink' : 'text-ink-soft hover:bg-secondary'}`}>
-                <Icon size={16} aria-hidden="true" />{label}
+    <div className="flex min-h-screen flex-col">
+      <header className="sticky top-0 z-30 border-b border-border bg-card pt-safe">
+        <div className="mx-auto flex max-w-7xl items-center gap-4 px-safe py-2.5">
+          {admin ? (
+            <div className="flex items-center gap-2"><WaynurLogo /><span className="rounded bg-ink px-1.5 py-0.5 text-xs text-card">Super Admin</span></div>
+          ) : (
+            <InstituteBrand centre={brand.centre} logoUrl={brand.logoUrl} />
+          )}
+          <nav aria-label="Main" className="hidden flex-nowrap gap-1 text-sm xl:flex">{navLinks}</nav>
+          <div className="ml-auto flex shrink-0 items-center gap-2 text-sm text-ink-soft">
+            {admin ? <span className="hidden sm:inline">{s?.name}</span> : (
+              <NavLink to="/profile" title="My profile" className={({ isActive }) => `flex items-center gap-2 rounded-full p-0.5 pr-0.5 sm:pr-3 xl:pr-0.5 2xl:pr-3 ${isActive ? 'bg-secondary' : 'hover:bg-secondary'}`}>
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-terracotta text-xs font-semibold text-card">{initials}</span>
+                <span className="hidden max-w-[140px] truncate font-medium text-ink sm:inline xl:hidden 2xl:inline">{s?.name}</span>
               </NavLink>
-            ))}
-          </nav>
-          <div className="ml-auto flex items-center gap-3 text-sm text-ink-soft">
-            <span className="hidden sm:inline">{s?.name} · {s?.centre}</span>
-            <button className="btn-ghost px-3 py-1.5" onClick={() => { const admin = s?.kind === 'super_admin'; setSession(null); nav(admin ? '/admin/login' : inApp() ? '/app' : '/login'); }}><LogOut size={15} aria-hidden="true" />Log out</button>
+            )}
+            <button className="btn-ghost h-9 px-2.5 sm:px-3" onClick={logout} aria-label="Log out">
+              <LogOut size={15} aria-hidden="true" /><span className="hidden sm:inline xl:hidden 2xl:inline">Log out</span>
+            </button>
           </div>
         </div>
+        {/* Phones and smaller screens: the menu is one row that scrolls sideways, under the brand. */}
+        {links.length > 1 && (
+          <nav aria-label="Main" className="no-scrollbar mx-auto flex max-w-7xl gap-1 overflow-x-auto border-t border-border px-safe py-1.5 text-sm xl:hidden">{navLinks}</nav>
+        )}
       </header>
-      <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>
+      <main className="mx-auto w-full max-w-6xl flex-1 px-safe py-6">{children}</main>
+      <footer className="border-t border-border bg-card pb-safe">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-safe py-3 text-xs text-muted-foreground">
+          <span className="truncate">{admin ? 'Waynur team' : brand.centre}</span>
+          <PoweredBy />
+        </div>
+      </footer>
     </div>
   );
 }
@@ -68,7 +100,12 @@ const ADMIN_LINKS = [
   { to: '/admin/whatsapp', label: 'WhatsApp set-up', icon: MessageCircle },
   { to: '/admin/settings', label: 'Claude AI', icon: Settings },
 ];
-const STUDENT_LINKS = [{ to: '/', label: 'My tests', icon: GraduationCap }];
+// Owner only: institute name and logo.
+const OWNER_LINKS = [...STAFF_LINKS, { to: '/settings', label: 'Settings', icon: Settings }];
+const STUDENT_LINKS = [
+  { to: '/', label: 'My tests', icon: GraduationCap },
+  { to: '/profile', label: 'Profile', icon: UserRound },
+];
 
 export default function App() {
   const s = getSession();
@@ -110,6 +147,7 @@ export default function App() {
           <Route path="/test/:id" element={<TakeTest />} />
           <Route path="/result/:id" element={<Result />} />
           <Route path="/practice/:id" element={<Practice />} />
+          <Route path="/profile" element={<Profile />} />
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>
       </Shell>
@@ -118,7 +156,7 @@ export default function App() {
   // First login (or after a reset): choose your own password first.
   if (s.mustChange || pathname === '/change-password') return <ChangePassword />;
   return (
-    <Shell links={STAFF_LINKS}>
+    <Shell links={s.role === 'owner' ? OWNER_LINKS : STAFF_LINKS}>
       <Routes>
         <Route path="/" element={<Dashboard />} />
         <Route path="/batch/:id" element={<Batch />} />
@@ -131,6 +169,8 @@ export default function App() {
         <Route path="/patterns" element={<Patterns />} />
         <Route path="/staff" element={<Staff />} />
         <Route path="/whatsapp" element={<WhatsApp />} />
+        <Route path="/profile" element={<Profile />} />
+        {s.role === 'owner' && <Route path="/settings" element={<CentreSettings />} />}
         <Route path="*" element={<Navigate to="/" />} />
       </Routes>
     </Shell>

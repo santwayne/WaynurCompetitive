@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, setSession } from '../api.js';
 import { ErrorNote } from '../components/ui.jsx';
+import { WaynurLogo } from '../components/brand.jsx';
 
 // Staff log in with email. Students open their centre's link (/s/<centre code>)
 // and log in with their mobile number.
@@ -30,10 +31,10 @@ export default function Login({ student = false }) {
         const d = otp === 'sent'
           ? await api('/auth/student-otp/verify', { method: 'POST', body: { centreCode, phone: form.phone, code: form.code } })
           : await api('/auth/student-login', { method: 'POST', body: { centreCode, phone: form.phone, password: form.password } });
-        setSession({ token: d.token, kind: 'student', name: d.student.name, centre: d.student.centre.name, centreId: d.student.centre.id, centreCode: d.student.centre.code });
+        setSession({ token: d.token, kind: 'student', name: d.student.name, centre: d.student.centre.name, centreId: d.student.centre.id, centreCode: d.student.centre.code, logoUrl: d.student.centre.logo_url ?? null });
       } else {
         const d = await api('/auth/login', { method: 'POST', body: { email: form.email, password: form.password } });
-        setSession({ token: d.token, kind: 'staff', role: d.user.role, name: d.user.name, centre: d.user.centre.name, centreId: d.user.centre.id, centreCode: d.user.centre.code, mustChange: d.user.must_change_password });
+        setSession({ token: d.token, kind: 'staff', role: d.user.role, name: d.user.name, centre: d.user.centre.name, centreId: d.user.centre.id, centreCode: d.user.centre.code, mustChange: d.user.must_change_password, logoUrl: d.user.centre.logo_url ?? null });
       }
       window.location.assign('/');
     } catch (err) { setError(err.message); setBusy(false); }
@@ -41,11 +42,11 @@ export default function Login({ student = false }) {
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
   return (
-    <main className="flex min-h-screen items-center justify-center px-4">
+    <main className="screen-safe flex min-h-screen items-center justify-center">
       <form onSubmit={submit} className="card w-full max-w-sm space-y-4">
         <div>
-          <div className="font-display text-xl font-semibold text-terracotta">Waynur <span className="text-ink">Competitive</span></div>
-          <h1 className="mt-1 text-sm text-ink-soft">{student ? (centre ? `Student login · ${centre.name}` : 'Student login') : 'Teacher and owner login'}</h1>
+          <WaynurLogo size="lg" />
+          <h1 className="mt-2 text-sm text-ink-soft">{student ? (centre ? `Student login · ${centre.name}` : 'Student login') : 'Teacher and owner login'}</h1>
         </div>
         <ErrorNote error={error} />
         {student ? (

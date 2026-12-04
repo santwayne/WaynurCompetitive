@@ -49,6 +49,12 @@ cd backend && SUPER_ADMIN_PASSWORD='a long password' npm run create-admin -- adm
 ```
 A suspended centre, or one whose plan has ended, cannot log in (staff or students). Public sign-up gives a trial (`TRIAL_DAYS`, `TRIAL_STUDENT_LIMIT`); set `PUBLIC_SIGNUP=false` to allow only Super Admin set-up.
 
+## Profile and white-label branding
+- **My profile** (`/profile`, every role: student, teacher, academic head, owner): full name, phone, email, role, institute logo with "Powered by Waynur Competitive", and change password. Name and institute are locked for everyone but the owner. A teacher's phone is their WhatsApp number and a student's mobile is their login, so the owner changes those too. Staff must enter their current password to change their login email. Students can add an optional email.
+- **Settings** (`/settings`, owner only): institute name and city, plus the logo upload (PNG / JPG / WEBP / SVG, max 2 MB, best about 4 : 1). It shows a preview of the header on a computer and on a phone, and of the pre-login screen. The type is checked from the file bytes, and SVGs with scripts or links are refused. The logo is stored in `centre_logos` and served from `/api/branding/logo/<centre id>?v=<time>` (public, cached, sandboxed).
+- **Rule**: before login every screen shows only Waynur Competitive branding. After login, every portal shows the institute's logo (or its name as text if there is no logo) with "Powered by Waynur Competitive" under it. The header refreshes the name and logo from `/api/auth/me` on each page load, so a change shows up without logging in again.
+- **Phones / Android app**: the header and footer are padded for the status bar, notch and navigation bar (`viewport-fit=cover` + `env(safe-area-inset-*)`). The Android app (`mobile/`, `MainActivity.java`) also keeps the WebView inside the system bars and above the keyboard on Android 15. **That part needs a new APK build.**
+
 ## Roles
 | Who | Can |
 |---|---|

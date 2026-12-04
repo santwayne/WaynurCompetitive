@@ -431,3 +431,17 @@ CREATE TABLE IF NOT EXISTS magic_links (
   last_opened_at  TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS magic_links_expiry ON magic_links (expires_at);
+
+-- ── Profile + white-label branding (4 Dec 2026) ────────────────────────────
+-- Each centre can upload its own logo (owner, Settings). It is shown after
+-- login with "Powered by Waynur Competitive" under it; before login the app
+-- shows only Waynur Competitive branding. Kept in its own table so centre
+-- lists never load the image bytes.
+CREATE TABLE IF NOT EXISTS centre_logos (
+  centre_id   INT PRIMARY KEY REFERENCES centres(id) ON DELETE CASCADE,
+  mime        TEXT NOT NULL CHECK (mime IN ('image/png', 'image/jpeg', 'image/webp', 'image/svg+xml')),
+  data        BYTEA NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Students may add an email on their profile (optional; login stays the mobile number).
+ALTER TABLE students ADD COLUMN IF NOT EXISTS email TEXT;

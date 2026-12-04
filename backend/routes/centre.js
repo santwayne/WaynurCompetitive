@@ -4,6 +4,7 @@ import pool from '../config/db.js';
 import { requireAuth, requireLead, requireOwner, requireStaff } from '../middleware/auth.js';
 import { bad, intId, normalizePhone, notFound, parseCsv, route, text } from '../services/util.js';
 import { dispatch, notifyParentWelcome } from '../services/notify.js';
+import { centreBranding, readLogo } from '../services/branding.js';
 
 // Centre set-up: staff, batches, students. Every query is scoped by
 // req.user.centre_id from the token.
@@ -405,4 +406,36 @@ router.delete('/batches/:id/students/:studentId', route(async (req, res) => {
 }));
 
 export { ownBatch };
+// ── Owner settings: institute name and logo (white-label) ────────────────
+// GET is for every staff member (the header shows the logo); changes are owner only.
+router.get('/settings', route(async (req, res) => {
+  res.json({ centre: await centreBranding(req.user.centre_id) });
+}));
+
+// PATCH /api/centre/settings { name?, city? } — the institute name shown in the app.
+router.patch('/settings', requireOwner, route(async (req, res) => {
+  const cur = (await pool.query('SELECT name, city FROM centres WHERE id = $1', [req.user.centre_id])).rows[0];
+  await pool.query('UPDATE centres SET name = $1, city = $2 WHERE id = $3', [
+    req.body.name !== undefined ? text(req.body.name, 'Institute name', { max: 120 }) : cur.name,
+    req.body.city !== undefined ? text(req.body.city, 'City', { max: 80, required: false }) : cur.city,
+    req.user.centre_id]);
+  res.json({ centre: await centreBranding(req.user.centre_id) });
+}));
+
+// PUT /api/centre/logo { dataUrl } — PNG / JPG / WEBP / SVG, max 2 MB.
+router.put('/logo', requireOwner, route(async (req, res) => {
+  const { mime, data } = readLogo(req.body.dataUrl);
+  await pool.query(
+    `INSERT INTO centre_logos (centre_id, mime, data, updated_at) VALUES ($1, $2, $3, now())
+     ON CONFLICT (centre_id) DO UPDATE SET mime = EXCLUDED.mime, data = EXCLUDED.data, updated_at = now()`,
+    [req.user.centre_id, mime, data]);
+  res.json({ centre: await centreBranding(req.user.centre_id) });
+}));
+
+// DELETE /api/centre/logo — back to the institute name as text.
+router.delete('/logo', requireOwner, route(async (req, res) => {
+  await pool.query('DELETE FROM centre_logos WHERE centre_id = $1', [req.user.centre_id]);
+  res.json({ centre: await centreBranding(req.user.centre_id) });
+}));
+
 export default router;
