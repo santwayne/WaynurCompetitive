@@ -34,3 +34,16 @@ body { @apply bg-background text-foreground font-sans antialiased; }
 .label { @apply mb-1 block text-sm font-medium text-ink-soft; }
 .h1 { @apply font-display text-2xl font-semibold tracking-tight text-ink; }
 .h2 { @apply font-display text-lg font-semibold text-ink; }
+
+/* Safe areas: keep clear of the status bar / notch (top), the navigation bar
+   (bottom) and side cut-outs in landscape. env() is 0 on screens without them. */
+.pt-safe { padding-top: env(safe-area-inset-top, 0px); }
+.pb-safe { padding-bottom: env(safe-area-inset-bottom, 0px); }
+.px-safe { padding-left: max(1rem, env(safe-area-inset-left, 0px)); padding-right: max(1rem, env(safe-area-inset-right, 0px)); }
+/* Full-screen pages before login (centred card). */
+.screen-safe {
+  padding: max(1rem, env(safe-area-inset-top, 0px)) max(1rem, env(safe-area-inset-right, 0px))
+           max(1rem, env(safe-area-inset-bottom, 0px)) max(1rem, env(safe-area-inset-left, 0px));
+}
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }

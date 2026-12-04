@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api, setSession } from '../../api.js';
 import { ErrorNote } from '../../components/ui.jsx';
+import { WaynurLogo } from '../../components/brand.jsx';
 
 export default function AdminLogin() {
   const [f, setF] = useState({ email: '', password: '' });
@@ -15,11 +16,11 @@ export default function AdminLogin() {
     } catch (x) { setError(x.message); setBusy(false); }
   }
   return (
-    <main className="flex min-h-screen items-center justify-center px-4">
+    <main className="screen-safe flex min-h-screen items-center justify-center">
       <form onSubmit={submit} className="card w-full max-w-sm space-y-4">
         <div>
-          <div className="font-display text-xl font-semibold text-terracotta">Waynur <span className="text-ink">Competitive</span></div>
-          <h1 className="mt-1 text-sm text-ink-soft">Super Admin login (Waynur team)</h1>
+          <WaynurLogo size="lg" />
+          <h1 className="mt-2 text-sm text-ink-soft">Super Admin login (Waynur team)</h1>
         </div>
         <ErrorNote error={error} />
         <div><label className="label" htmlFor="ae">Email</label><input id="ae" type="email" className="input" autoComplete="username" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} required /></div>

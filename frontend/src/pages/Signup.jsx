@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, setSession } from '../api.js';
 import { ErrorNote } from '../components/ui.jsx';
+import { WaynurLogo } from '../components/brand.jsx';
 
 export default function Signup() {
   const [f, setF] = useState({ centreName: '', city: '', name: '', email: '', password: '' });
@@ -13,7 +14,7 @@ export default function Signup() {
     setBusy(true); setError(null);
     try {
       const d = await api('/auth/signup', { method: 'POST', body: f });
-      setSession({ token: d.token, kind: 'staff', role: d.user.role, name: d.user.name, centre: d.user.centre.name, centreId: d.user.centre.id, centreCode: d.user.centre.code });
+      setSession({ token: d.token, kind: 'staff', role: d.user.role, name: d.user.name, centre: d.user.centre.name, centreId: d.user.centre.id, centreCode: d.user.centre.code, logoUrl: null });
       window.location.assign('/');
     } catch (err) { setError(err.message); setBusy(false); }
   }
@@ -21,8 +22,9 @@ export default function Signup() {
     <div><label className="label" htmlFor={k}>{label}</label><input id={k} className="input" value={f[k]} onChange={set(k)} {...props} /></div>
   );
   return (
-    <main className="flex min-h-screen items-center justify-center px-4 py-8">
+    <main className="screen-safe flex min-h-screen items-center justify-center">
       <form onSubmit={submit} className="card w-full max-w-md space-y-4">
+        <WaynurLogo size="lg" />
         <h1 className="h1">Set up your centre</h1>
         <ErrorNote error={error} />
         {field('centreName', 'Centre name', { required: true })}

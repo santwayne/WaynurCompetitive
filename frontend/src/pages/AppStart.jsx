@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { getSession } from '../api.js';
+import { WaynurLogo } from '../components/brand.jsx';
 
 // The Android app opens here. A student types their centre code once (the
 // 6-character code on the teacher's Batches page); after that the app remembers it.
@@ -27,11 +28,11 @@ export default function AppStart() {
     nav(`/s/${c}`);
   }
   return (
-    <main className="flex min-h-screen items-center justify-center px-4">
+    <main className="screen-safe flex min-h-screen items-center justify-center">
       <form onSubmit={go} className="card w-full max-w-sm space-y-4">
         <div>
-          <div className="font-display text-xl font-semibold text-terracotta">Waynur <span className="text-ink">Competitive</span></div>
-          <h1 className="mt-1 text-sm text-ink-soft">Enter your coaching centre's code</h1>
+          <WaynurLogo size="lg" />
+          <h1 className="mt-2 text-sm text-ink-soft">Enter your coaching centre's code</h1>
         </div>
         <div><label className="label" htmlFor="cc">Centre code</label><input id="cc" className="input text-lg tracking-widest" autoCapitalize="characters" autoComplete="off" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="e.g. K7P2QM" required /></div>
         <button className="btn-primary w-full">Continue</button>
