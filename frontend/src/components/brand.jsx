@@ -7,14 +7,11 @@ import { api, getSession, updateSession } from '../api.js';
 //    no logo is uploaded, with "Powered by Waynur Competitive" under it
 //    (<InstituteBrand />).
 
-/** The Waynur Competitive mark: a rounded tile with a W and a tick. */
+/** The Waynur Competitive logo mark (WC with the graduation cap), from public/. */
 export function WaynurMark({ size = 28, className = '' }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 32 32" className={`shrink-0 ${className}`} aria-hidden="true" focusable="false">
-      <rect width="32" height="32" rx="8" fill="oklch(0.60 0.19 38)" />
-      <path d="M6.5 10l3.6 12 3.4-9 2.5 6.4" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M17.5 17.5l2.6 4.5 6-12" fill="none" stroke="oklch(0.84 0.16 85)" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
+    <img src="/waynur-competitive-mark.png" width={size} height={size} alt="" aria-hidden="true"
+      className={`shrink-0 object-contain ${className}`} style={{ width: size, height: size }} />
   );
 }
 
@@ -23,7 +20,7 @@ export function WaynurLogo({ size = 'md' }) {
   const big = size === 'lg';
   return (
     <div className="flex items-center gap-2">
-      <WaynurMark size={big ? 34 : 28} />
+      <WaynurMark size={big ? 44 : 34} />
       <span className={`font-display font-semibold leading-none text-terracotta ${big ? 'text-xl' : 'text-lg'}`}>
         Waynur <span className="text-ink">Competitive</span>
       </span>
@@ -36,7 +33,7 @@ export function PoweredBy({ className = '' }) {
   return (
     <div className={`flex items-center gap-1 whitespace-nowrap text-[10px] leading-none text-muted-foreground ${className}`}>
       <span>Powered by</span>
-      <WaynurMark size={12} />
+      <WaynurMark size={16} />
       <span className="font-semibold text-ink-soft">Waynur Competitive</span>
     </div>
   );
